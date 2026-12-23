@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Zero-PII, Skill-Drift & Lifecycle Gate
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout agy-kit
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -B -m pip install --quiet pyyaml
+
+      - name: Run full unittest suite
+        run: python3 -B -m unittest discover -s tests -v

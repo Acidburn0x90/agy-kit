@@ -14,4 +14,5 @@ Implement tasks incrementally via Red -> Green -> Refactor TDD and minimal Ponyt
 ## Execution Steps
 1. **Checklist Sync:** Run `{{XDG_BIN_HOME}}/agy-tasks digest` (or `init-from-plan <plan.md>` if `tasks/todo.md` does not exist yet) to select the next pending task.
 2. **Red -> Green Implementation:** Write failing unit/integration tests first, confirm failure for the expected reason, then write the smallest stdlib-first implementation that passes.
-3. **Verification & Checkoff:** Inspect `git status` and `git diff`, run the test suite (`Exit 0`), and mark the task done via `{{XDG_BIN_HOME}}/agy-tasks done <N>`.
+3. **Verification & Checkoff:** Inspect `git status` and `git diff`, confirm deterministic tests and `{{XDG_BIN_HOME}}/prove-it --rubric` (auto-skips `<=20`-line hotfixes) exit `0`, log empirical benchmarks/ablations in `{{ATLAS_DIR}}/30-projects/<repo>/03-lab-notebook.md` for non-trivial milestones, and mark the task done via `{{XDG_BIN_HOME}}/agy-tasks done <N>`.
+4. **Stop Conditions:** Stop immediately and consult the user if a test cannot be made to pass, if requirements are ambiguous, or if an operation is destructive/irreversible.

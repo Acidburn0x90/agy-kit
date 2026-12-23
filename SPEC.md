@@ -52,7 +52,7 @@ Each tier strictly extends the preceding tier (`minimal ⊂ core ⊂ research �
 | Sanitized `GEMINI.md` + optional OpenCode `AGENTS.md` link | Yes | Yes | Yes | Yes |
 | Token & output guards (`token_guard`, `cmd_token_guard`, `stream-cap`) | Yes | Yes | Yes | Yes |
 | Full hook harness (`coord_guard`, `time_awareness` 60s burn cache, `agy-route-model`, `agy-smart`, `tdd_gate`, `prove-it`, `polkit_guard`, `sandbox-agent`, `directives_check`, `vault_guard`, `update_memory`, `task_state_sync`, `session_start`) | — | Yes | Yes | Yes |
-| Core Skills Pack (14 skills + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
+| Core Skills Pack (15 skills + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
 | Progressive Atlas Vault Starter (`L0 -> L3`) + `atlas-lint` | — | — | Yes | Yes |
 | Optional `--rust-src` Cargo build (with `--keep-cargo-cache`) or prebuilt `--rust-tarball` (`atlas-rs`, `vault-ctl`, federated `research-rs`) | — | — | Yes | Yes |
 | Local-first `decision_engine` (`agy-decide` + `decision-engine.toml`) | — | — | Yes | Yes |

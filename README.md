@@ -5,7 +5,7 @@
 
 Portable, secret-free, 100% Python-stdlib + POSIX/bash bootstrapper and guardrail harness for **Antigravity CLI** and **OpenCode** on Linux.
 
-`agy-kit` separates a shareable **Core Engine** (lifecycle hooks, SQLite WAL cross-session edit locks, token/stream caps, Polkit privilege rewrites, `bubblewrap` sandboxing, 14 workflow skills, and a progressive `L0 -> L3` knowledge vault) from a user's **Personal Profile** (local XDG directories, private network endpoints, and `0600` runtime credential files) — and pairs cleanly with the companion **Automatic R&D & Evaluation Stack** (`agy-eval` on UK AISI `inspect_ai`, stdlib `paper_radar`, and federated academic retrieval in `research-rs`).
+`agy-kit` separates a shareable **Core Engine** (lifecycle hooks, SQLite WAL cross-session edit locks, token/stream caps, Polkit privilege rewrites, `bubblewrap` sandboxing, 15 workflow skills, and a progressive `L0 -> L3` knowledge vault) from a user's **Personal Profile** (local XDG directories, private network endpoints, and `0600` runtime credential files) — and pairs cleanly with the companion **Automatic R&D & Evaluation Stack** (`agy-eval` on UK AISI `inspect_ai`, stdlib `paper_radar`, and federated academic retrieval in `research-rs`).
 
 > **New here or evaluating the engineering?** Start with **[docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md)** — a 1-page architecture brief, real benchmark summary, 5-minute live demo, and skeptical CS-major FAQ.
 
@@ -18,7 +18,7 @@ flowchart TB
     subgraph Core["Core Engine (agy-kit Repository — Zero PII / Zero Secrets)"]
         CLI["bootstrap.sh + agy_kit (Python 3.11+ stdlib)"]
         Hooks["Deterministic Hook Harness (PreToolUse / PostToolUse / Stop)"]
-        Skills["14 Workflow Skills (/hq, /audit, /build, /test, /review, /ship, /spec)"]
+        Skills["15 Workflow Skills (/hq, /audit, /build, /test, /review, /ship, /spec, /security-and-hardening)"]
         AtlasTmpl["Progressive Atlas Starter (L0 -> L1 -> L2 -> L3 + atlas-lint)"]
         Units["Optional Integrations (5 systemd --user timers, decision_engine, harness_scout, ntfy)"]
     end
@@ -107,7 +107,7 @@ cp agy-kit.example.toml agy-kit.toml
 | **SQLite WAL Cross-Session Coordinator** (`coord_guard`, `15s` CAS leases) | — | Yes | Yes | Yes |
 | **TDD & Mutation Verification** (`tdd_gate`, `prove-it --verify`) | — | Yes | Yes | Yes |
 | **Privilege & Repo Sandboxing** (`polkit_guard`, `sandbox-agent` via `bwrap --unshare-net`, `vault_guard`) | — | Yes | Yes | Yes |
-| **Core Skills Pack** (14 skills + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
+| **Core Skills Pack** (15 skills + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
 | **Progressive Atlas Vault Starter** (`L0 -> L3` + strict `atlas-lint` + optional `--rust-src`) | — | — | Yes | Yes |
 | **Local-First Semantic Triage** (`decision_engine` / `agy-decide` + `decision-engine.toml`) | — | — | Yes | Yes |
 | **Background `systemd --user` Timers** (`agy-drift-check`, `agy-audit-baseline`, `agy-dream`, `atlas-drive-sync`, `agy-harness-scout`) | — | — | — | Yes |
@@ -153,7 +153,7 @@ See **[docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md)** for exact benchmark n
 - [agy-kit.example.toml](agy-kit.example.toml) — Parameterized 4-profile configuration template.
 - [SPEC.md](SPEC.md), [docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md), & [docs/01-literature-review.md](docs/01-literature-review.md) — Formal architecture specification, 1-page skeptic's quickref, and primary-source literature review.
 - [modules/directives/](modules/directives/) & [modules/hooks/](modules/hooks/) — Living-memory templates (`GEMINI.md`, `AGENTS.md`, `hooks.json`) and 18 stdlib hook/guardrail modules.
-- [modules/skills/](modules/skills/) & [docs/ref/](docs/ref/) — 14 portable workflow skills (incl. `/hq` Mission Control with ETA timers, proactive archiving, Optional Further Savings, and unanswered-question tracking) plus `proof-ladder` and `frontend-ux` engineering standards.
+- [modules/skills/](modules/skills/) & [docs/ref/](docs/ref/) — 15 portable workflow skills (incl. `/hq` Mission Control with ETA timers, proactive archiving, Optional Further Savings, unanswered-question tracking, and `/security-and-hardening`) plus `proof-ladder` and `frontend-ux` engineering standards.
 - [modules/atlas-starter/](modules/atlas-starter/) — Progressive `L0 -> L3` Atlas vault starter and pure-stdlib `atlas-lint` verifier.
 - [modules/integrations/](modules/integrations/) — 5 parameterized `systemd --user` timers, local-first `decision_engine`, `harness_scout`, `audit_baseline`, `memory_dream`, `atlas_drive_sync`, and `ntfy_notify`.
 - [tests/](tests/) — Zero-PII/secret scanner, `harness_scout` unit tests, and isolated `$HOME` end-to-end bootstrap lifecycle suite.

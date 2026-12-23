@@ -97,7 +97,7 @@ Run these XDG-portable commands directly in a terminal to verify every claim liv
 | :--- | :--- |
 | `bootstrap.sh` / `agy_kit/` | Dry-run, install, doctor, hot-plan switch, and clean uninstall |
 | `modules/hooks/` | 18 shareable deterministic `PreToolUse` / `PostToolUse` / `Stop` hook modules |
-| `modules/skills/` | 14 workflow skills incl. `/hq`, `/audit`, `/build`, `/test`, `/review`, `/ship` |
+| `modules/skills/` | 15 workflow skills incl. `/hq`, `/audit`, `/build`, `/test`, `/review`, `/ship`, `/security-and-hardening` |
 | `modules/integrations/` | 5 `systemd --user` timers (`agy-harness-scout`, `agy-audit-baseline`, etc.) & `decision_engine` |
 | `modules/atlas-starter/` | Progressive `L0 -> L3` Atlas vault skeleton + stdlib `atlas-lint` |
 | `docs/SYSTEM-QUICKREF.md` | This zero-PII architecture overview & demo guide |

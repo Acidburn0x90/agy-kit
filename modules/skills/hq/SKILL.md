@@ -11,10 +11,10 @@ Use this skill in **one pinned top-level conversation** as your persistent front
 
 1. **Never Do Heavy Execution Inline**
    - Do **not** run multi-file edits, full compiles, long test suites, or deep audits directly inside Mission Control.
-   - Dispatch heavy execution to a **fresh, right-sized worker conversation** (or a quick read-only `invoke_subagent` for small lookups), passing strictly disjoint file scopes and the exact Atlas handoff path (e.g., `{{ATLAS_DIR}}/00-inbox/<handoff>.md`).
+   - Dispatch heavy execution to a **fresh, right-sized worker conversation** (or a quick read-only `invoke_subagent` for small lookups), matching model tier to complexity (strongest orchestrator for full `/audit`, security, or architecture; default orchestrator for multi-file TDD builds; lightweight tier for single-file tweaks/triage) and passing strictly disjoint file scopes plus the exact Atlas handoff path (e.g., `{{ATLAS_DIR}}/00-inbox/<handoff>.md`).
 2. **Active Build Interception & Redirection**
    - If asked to implement multi-file code, refactor repositories, or run heavy builds/audits inside `/hq`, stop before editing production files.
-   - In 1–2 crisp sentences, explain why keeping `/hq` lean preserves reasoning clarity, recommend the right model tier and workflow (`/grill-me` -> `/spec` -> `/build`, `/audit`, or Bug -> Test handoff), and offer to dispatch a fresh pre-briefed worker conversation immediately.
+   - In 1–2 crisp sentences, explain why keeping `/hq` lean preserves reasoning clarity, recommend the right model tier and workflow (fuzzy requirements -> `/grill-me` -> `/spec` -> `/build`, `/audit`, or Bug -> Test handoff), and offer to dispatch a fresh pre-briefed worker conversation immediately.
    - **Convenience Exceptions (OK inline):** Quick read-only checks (`{{XDG_BIN_HOME}}/agy-coord --recent`, `{{XDG_BIN_HOME}}/agy-drift-check --check`), sidebar hygiene (rename, pin, group, archive), updating `{{ATLAS_DIR}}/00-inbox/mission-control.md`, or when the user explicitly overrides with *"just do it here"*.
 
 ## Proactive Workflow Orchestration

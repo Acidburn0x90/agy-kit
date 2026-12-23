@@ -41,6 +41,7 @@ CORE_SKILLS: tuple[str, ...] = (
     "tripartite-council",
     "frontend-ux",
     "socratic-tutor",
+    "security-and-hardening",
 )
 
 MINIMAL_HOOK_SCRIPTS: tuple[tuple[str, int, str | None], ...] = (

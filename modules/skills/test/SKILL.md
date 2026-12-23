@@ -15,3 +15,6 @@ Execute strict test-driven verification and mutation-backed defect reproduction 
 2. **New Features (Red -> Green -> Refactor):**
    - Write failing unit/integration tests covering happy path, boundary conditions, and error paths.
    - Implement the minimal Ponytail diff required to turn the suite green (`Exit 0`).
+3. **Coverage Audit & Semantic Rubric Gate:**
+   - Run `{{XDG_BIN_HOME}}/prove-it --rubric` alongside deterministic unit tests (auto-skips `<=20`-line hotfixes; fails if any critical invariant in `rubric-questions.json` scores below threshold).
+   - When evaluating existing tests, identify high-value edge/error gaps and add regression tests.

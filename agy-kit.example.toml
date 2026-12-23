@@ -35,7 +35,7 @@ packages_dnf = ["git", "python3", "ripgrep", "jq"]
 
 [profiles.core]
 extends = "minimal"
-description = "Full deterministic hook harness (SQLite WAL coord, TDD gate, Prove-It, Polkit, bwrap sandbox) and 14 core skills."
+description = "Full deterministic hook harness (SQLite WAL coord, TDD gate, Prove-It, Polkit, bwrap sandbox) and 15 core skills."
 modules = ["full_hooks", "skills", "ref_standards"]
 packages_arch = ["fd", "bat", "eza", "bubblewrap", "sqlite"]
 packages_apt = ["fd-find", "bat", "eza", "bubblewrap", "sqlite3"]
