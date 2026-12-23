@@ -56,8 +56,8 @@ def _load_state(conv_id: str) -> dict:
     if sp.is_file() and not sp.is_symlink():
         try:
             return json.loads(sp.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            return {"phase": "idle"}
     return {"phase": "idle"}
 
 

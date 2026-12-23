@@ -84,7 +84,7 @@ def build_bwrap_cmd(repo_dir: Path, cmd: list[str], *, allow_net: bool = False) 
         [
             "--proc", "/proc",
             "--dev", "/dev",
-            "--tmpfs", "/tmp",
+            "--tmpfs", "/tmp",  # noqa: S108 - isolated bwrap container tmpfs mountpoint
             "--tmpfs", "/home/sandbox",
             "--bind", str(repo_dir.resolve()), "/workspace",
             "--chdir", "/workspace",

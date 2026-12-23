@@ -330,7 +330,7 @@ class TestZeroDollarCiWorkflow(unittest.TestCase):
         self.assertIn("main", triggers["push"].get("branches", []))
         self.assertIn("main", triggers["pull_request"].get("branches", []))
         self.assertIn("ubuntu-24.04", wf_text)
-        self.assertIn("python3 -B -m unittest discover -s tests -v", wf_text)
+        self.assertIn("python3 -B -W error -m unittest discover -s tests -v", wf_text)
 
 
 if __name__ == "__main__":

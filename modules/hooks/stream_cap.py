@@ -17,12 +17,13 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Iterable, TextIO
 
 sys.dont_write_bytecode = True
 
-DEFAULT_SPILL_DIR = Path("/tmp/agy-output")
+DEFAULT_SPILL_DIR = Path(tempfile.gettempdir()) / "agy-output"
 SPILL_MAX_AGE_S = 24 * 3600
 SPILL_MAX_FILES = 50
 
@@ -528,7 +529,9 @@ def main() -> int:
             print("stream-cap: --exec requires a command", file=sys.stderr)
             return 2
         proc = subprocess.Popen(exec_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-        assert proc.stdout is not None
+        if proc.stdout is None:
+            print("stream-cap: subprocess stdout pipe unavailable", file=sys.stderr)
+            return 2
         head, tail, error_lines, raw_count, raw_bytes, compressed_count, spill_path = stream_lines(
             proc.stdout, raw_mode=args.raw, mode=args.mode, max_lines=budget, spill=not args.no_spill
         )

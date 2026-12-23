@@ -1,0 +1,16 @@
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "B", "S"]
+ignore = [
+  # Every module sets sys.dont_write_bytecode = True before local imports.
+  "E402",
+  # Preserve existing repo line widths without formatting churn.
+  "E501",
+  # Safe list-form subprocess.run/Popen calls (S602 shell=True remains enforced).
+  "S603",
+]
+
+[lint.per-file-ignores]
+# Narrow test-only ignores for test assertions and intentional test harnesses.
+"tests/*" = ["S101", "S103", "S108", "S607"]

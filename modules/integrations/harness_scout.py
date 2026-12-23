@@ -565,7 +565,7 @@ def _scan_opencode_db(
                 sel_cache = "tokens_cache_read" if "tokens_cache_read" in cols else "0"
                 sel_out = "tokens_output" if "tokens_output" in cols else "0"
                 rows = conn.execute(
-                    f"SELECT id, {sel_in}, {sel_cache}, {sel_out} FROM session_v2 WHERE time_updated >= ?;",
+                    f"SELECT id, {sel_in}, {sel_cache}, {sel_out} FROM session_v2 WHERE time_updated >= ?;",  # noqa: S608 - static column allowlist literals
                     (cutoff_ms,),
                 ).fetchall()
                 stats["sessions_scanned"] = len(rows)
@@ -768,9 +768,11 @@ def _default_http_fetch(url: str, etag: str | None) -> tuple[int, str | None, by
     }
     if etag:
         headers["If-None-Match"] = etag
-    req = urllib.request.Request(url, headers=headers, method="GET")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"Unsupported URL scheme: {url!r}")
+    req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 - scheme validated above
     try:
-        with urllib.request.urlopen(req, timeout=10.0) as resp:
+        with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310 - scheme validated above
             status = int(getattr(resp, "status", 200))
             new_etag = resp.headers.get("ETag")
             body = resp.read(2 * 1024 * 1024)

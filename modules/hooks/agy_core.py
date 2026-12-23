@@ -71,7 +71,7 @@ def xdg_runtime_dir() -> Path:
     val = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if val and os.path.isabs(val):
         return Path(val)
-    return Path("/tmp") / f"agy-runtime-{os.getuid()}"
+    return Path(tempfile.gettempdir()) / f"agy-runtime-{os.getuid()}"
 
 
 def urlopen_direct(req: urllib.request.Request | str, timeout: float = 30.0) -> Any:

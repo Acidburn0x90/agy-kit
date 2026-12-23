@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import tomllib
 from typing import Any
 
@@ -53,7 +54,7 @@ class XdgEnv:
         runtime_dir = (
             Path(raw_rt)
             if raw_rt and os.path.isabs(raw_rt)
-            else Path("/tmp") / f"agy-runtime-{os.getuid()}"
+            else Path(tempfile.gettempdir()) / f"agy-runtime-{os.getuid()}"
         )
         return cls(
             home=home,

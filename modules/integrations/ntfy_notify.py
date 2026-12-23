@@ -71,6 +71,8 @@ def build_request(
     if not clean_topic or "/" in clean_topic:
         raise ValueError(f"Invalid ntfy topic: {topic!r}")
     url = f"{server_url.rstrip('/')}/{urllib.parse.quote(clean_topic, safe='')}"
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"Unsupported ntfy URL scheme: {url!r}")
     headers: dict[str, str] = {"Content-Type": "text/plain; charset=utf-8"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -78,7 +80,7 @@ def build_request(
         headers["Title"] = title
     if urgent:
         headers["Priority"] = "5"
-    return urllib.request.Request(url, data=message.encode("utf-8"), headers=headers, method="POST")
+    return urllib.request.Request(url, data=message.encode("utf-8"), headers=headers, method="POST")  # noqa: S310 - scheme validated above
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    with urllib.request.urlopen(req, timeout=10.0) as resp:
+    with urllib.request.urlopen(req, timeout=10.0) as resp:  # noqa: S310 - scheme validated in build_request
         print(json.dumps({"status": "sent", "http_status": resp.status}))
     return 0
 

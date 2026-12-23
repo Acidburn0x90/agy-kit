@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import sys
+import tomllib
 import unittest
 
 import yaml
@@ -24,6 +25,10 @@ WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 _FORBIDDEN_IF_SECRETS_RE = re.compile(r"\bsecrets(?:\.[A-Za-z0-9_]+|\[)", re.IGNORECASE)
 _EXPR_OPEN_RE = re.compile(r"\$\{\{")
 _EXPR_CLOSE_RE = re.compile(r"\}\}")
+_SHA_PINNED_USES_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+_SHA_USES_COMMENT_RE = re.compile(
+    r"^\s*-?\s*uses:\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$"
+)
 
 
 def _iter_strings(obj: object, path: str = "$"):
@@ -134,7 +139,8 @@ class TestGitHubWorkflows(unittest.TestCase):
 
     def test_ci_workflow_concurrency_and_pinned_actionlint(self) -> None:
         wf_path = WORKFLOWS_DIR / "ci.yml"
-        doc = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        wf_text = wf_path.read_text(encoding="utf-8")
+        doc = yaml.safe_load(wf_text)
 
         concurrency = doc.get("concurrency")
         self.assertIsInstance(concurrency, dict, "ci.yml must define concurrency mapping")
@@ -144,17 +150,110 @@ class TestGitHubWorkflows(unittest.TestCase):
         )
         self.assertIs(concurrency.get("cancel-in-progress"), True)
 
-        steps = doc["jobs"]["test"]["steps"]
+        all_steps = [
+            step
+            for job in doc["jobs"].values()
+            if isinstance(job, dict)
+            for step in job.get("steps", [])
+            if isinstance(step, dict)
+        ]
         actionlint_steps = [
-            step for step in steps if "actionlint" in str(step.get("name", "")).lower()
+            step for step in all_steps if "actionlint" in str(step.get("name", "")).lower()
         ]
         self.assertEqual(len(actionlint_steps), 1, "ci.yml must define an actionlint step")
         al_step = actionlint_steps[0]
         self.assertNotIn("uses", al_step, "actionlint step must not depend on mutable third-party action")
         al_run = str(al_step.get("run", ""))
+        self.assertIn('ACTIONLINT_VERSION="1.7.12"', al_run)
         self.assertIn("https://github.com/rhysd/actionlint/releases/download/v", al_run)
         self.assertIn("sha256sum -c", al_run)
         self.assertIn("actionlint", al_run)
+
+    def test_all_workflows_actions_pinned_to_40_char_sha(self) -> None:
+        wf_files = sorted(WORKFLOWS_DIR.glob("*.yml"))
+        self.assertGreaterEqual(len(wf_files), 2, "Expected ci.yml and release.yml")
+
+        total_uses = 0
+        for wf_path in wf_files:
+            rel = wf_path.relative_to(REPO_ROOT).as_posix()
+            raw_text = wf_path.read_text(encoding="utf-8")
+            doc = yaml.safe_load(raw_text)
+
+            for job_id, job in doc["jobs"].items():
+                for idx, step in enumerate(job.get("steps", [])):
+                    uses = step.get("uses")
+                    if not isinstance(uses, str):
+                        continue
+                    total_uses += 1
+                    self.assertRegex(
+                        uses,
+                        _SHA_PINNED_USES_RE,
+                        f"{rel}: job '{job_id}' step[{idx}] uses '{uses}' must be pinned to a 40-char commit SHA",
+                    )
+
+            uses_lines = [
+                (lineno, line)
+                for lineno, line in enumerate(raw_text.splitlines(), start=1)
+                if re.match(r"^\s*-?\s*uses:\s*", line)
+            ]
+            self.assertGreater(len(uses_lines), 0, f"{rel} should contain pinned uses: lines")
+            for lineno, line in uses_lines:
+                self.assertRegex(
+                    line,
+                    _SHA_USES_COMMENT_RE,
+                    f"{rel}:{lineno}: action pin must use 40-char SHA with '# vX.Y.Z' comment: {line!r}",
+                )
+
+        self.assertGreaterEqual(total_uses, 8, "Expected pinned actions across ci.yml and release.yml")
+
+    def test_ci_workflow_matrix_warnings_lint_smoke_and_mutation_gates(self) -> None:
+        wf_path = WORKFLOWS_DIR / "ci.yml"
+        wf_text = wf_path.read_text(encoding="utf-8")
+        doc = yaml.safe_load(wf_text)
+
+        # Python 3.12 & 3.13 matrix with fail-fast: false
+        test_job = doc["jobs"]["test"]
+        strategy = test_job.get("strategy")
+        self.assertIsInstance(strategy, dict, "ci.yml test job must define strategy")
+        self.assertIs(strategy.get("fail-fast"), False, "ci.yml test matrix must set fail-fast: false")
+        py_versions = strategy.get("matrix", {}).get("python-version")
+        self.assertEqual(py_versions, ["3.12", "3.13"], "ci.yml must test Python 3.12 and 3.13")
+
+        # Fast PyYAML install (uv or system python3-yaml, never legacy pip install)
+        self.assertNotIn("pip install --quiet pyyaml", wf_text)
+        self.assertTrue(
+            ("uv pip install" in wf_text) or ("python3-yaml" in wf_text),
+            "ci.yml must provision PyYAML via uv or system python3-yaml",
+        )
+
+        # Strict -W error unittest enforcement
+        self.assertIn("python3 -B -W error -m unittest discover -s tests -v", wf_text)
+
+        # shellcheck across repo *.sh scripts
+        self.assertIn("shellcheck", wf_text)
+        self.assertIn("*.sh", wf_text)
+
+        # ruff check with E,F,W,B,S + repository ruff.toml
+        self.assertIn("ruff check", wf_text)
+        self.assertIn("--config ruff.toml", wf_text)
+        ruff_cfg = REPO_ROOT / "ruff.toml"
+        self.assertTrue(ruff_cfg.is_file(), "Expected ruff.toml at repo root")
+        ruff_doc = tomllib.loads(ruff_cfg.read_text(encoding="utf-8"))
+        self.assertEqual(
+            ruff_doc.get("lint", {}).get("select"),
+            ["E", "F", "W", "B", "S"],
+            "ruff.toml must enforce E, F, W, B, S lint rules",
+        )
+
+        # Clean-room fresh-$HOME install smoke test
+        self.assertIn("bootstrap.sh", wf_text)
+        self.assertIn("--doctor", wf_text)
+        self.assertIn("--uninstall", wf_text)
+
+        # Lightweight deterministic mutation self-test
+        self.assertIn("mutation", wf_text.lower())
+        self.assertIn("test_no_pii_or_secrets", wf_text)
+        self.assertIn("test_workflows", wf_text)
 
     def test_readme_has_ci_status_badge(self) -> None:
         from tests.test_no_pii_or_secrets import scan_text_for_pii_and_secrets

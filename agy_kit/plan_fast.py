@@ -182,8 +182,10 @@ def fast_set_plan(
     cache_home = _xdg_path(environ, home, "XDG_CACHE_HOME", ".cache")
     bin_home = _xdg_path(environ, home, "XDG_BIN_HOME", os.path.join(".local", "bin"))
     raw_rt = environ.get("XDG_RUNTIME_DIR", "").strip()
+    raw_tmp = environ.get("TMPDIR", "").strip()
+    base_tmp = raw_tmp if raw_tmp and os.path.isabs(raw_tmp) else os.path.join(os.sep, "tmp")
     runtime_dir = (
-        raw_rt if raw_rt and os.path.isabs(raw_rt) else os.path.join("/tmp", f"agy-runtime-{os.getuid()}")
+        raw_rt if raw_rt and os.path.isabs(raw_rt) else os.path.join(base_tmp, f"agy-runtime-{os.getuid()}")
     )
 
     mpath = manifest_path or os.path.join(state_home, "agy-kit", "manifest.json")

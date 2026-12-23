@@ -252,7 +252,7 @@ def _find_local_decision_url(timeout_s: float = 1.2) -> str | None:
             with urlopen_direct(f"{base}/health", timeout=timeout_s) as resp:
                 if getattr(resp, "status", 0) == 200:
                     return url
-        except Exception:
+        except (OSError, ValueError):
             continue
     return None
 
@@ -274,7 +274,9 @@ def _local_single_token_logprobs(
             "chat_template_kwargs": {"enable_thinking": False},
         }
     ).encode("utf-8")
-    req = urllib.request.Request(
+    if not url.startswith(("http://", "https://")):
+        return None
+    req = urllib.request.Request(  # noqa: S310 - scheme validated above
         url,
         data=payload,
         headers={"Content-Type": "application/json"},
@@ -358,7 +360,7 @@ def _evaluate_local_logprob(
         elif qtype == "choice" and isinstance(crit, dict) and crit:
             keys = list(crit.keys())[:26]
             letters = [chr(ord("A") + i) for i in range(len(keys))]
-            opts = "\n".join(f"{let}: {k} — {crit[k]}" for let, k in zip(letters, keys))
+            opts = "\n".join(f"{let}: {k} — {crit[k]}" for let, k in zip(letters, keys, strict=True))
             prompt = (
                 f"Task: {inst}\nOptions:\n{opts}\n"
                 f"Document:\n{snippet}\n\nReply with ONLY one letter ({letters[0]}-{letters[-1]})."
@@ -379,7 +381,7 @@ def _evaluate_local_logprob(
                     raw_p[t] += prob
             total_p = sum(raw_p.values())
             if total_p > 0.0:
-                probs = {k: round(raw_p[let] / total_p, 4) for let, k in zip(letters, keys)}
+                probs = {k: round(raw_p[let] / total_p, 4) for let, k in zip(letters, keys, strict=True)}
                 best_k = max(probs, key=lambda k: probs[k])
                 p_best = probs[best_k]
             elif not top_lps:

@@ -63,8 +63,8 @@ def _resolve_active_plan(explicit: str | None = None) -> str:
                 saved = str(doc.get("plan") or "").strip()
                 if saved:
                     return saved
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        return DEFAULT_PLAN
     return DEFAULT_PLAN
 
 

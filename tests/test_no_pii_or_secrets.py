@@ -103,7 +103,7 @@ def scan_text_for_pii_and_secrets(text: str, rel_path: str = "<memory>") -> list
 
 def iter_repo_files(root: Path) -> list[Path]:
     files: list[Path] = []
-    skip_dirs = {".git", "__pycache__", ".pytest_cache", "graphify-out"}
+    skip_dirs = {".git", "__pycache__", ".pytest_cache", ".ruff_cache", "graphify-out"}
     for cur_root, dirs, filenames in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
         for fname in sorted(filenames):

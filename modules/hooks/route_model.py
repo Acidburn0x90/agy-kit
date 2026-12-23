@@ -297,8 +297,8 @@ def resolve_default_plan() -> str:
                 saved = str(doc.get("plan") or "").strip()
                 if saved in PLAN_SPECS:
                     return saved
-    except Exception:
-        pass
+    except (OSError, ValueError):
+        return DEFAULT_PLAN
     return DEFAULT_PLAN
 
 LOCAL_FAST_MODEL = "local-mistral5/mistral-5-nano"

@@ -16,14 +16,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Zero-PII, Skill-Drift & Lifecycle Gate
+  lint:
+    name: Static Lint (actionlint, shellcheck, ruff)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout agy-kit
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Lint workflows with actionlint
+      - name: Lint workflows with pinned actionlint
         shell: bash
         run: |
           set -euo pipefail
@@ -39,13 +39,112 @@ jobs:
           tar -xzf "$archive" -C "$tmp_dir" actionlint
           "${tmp_dir}/actionlint"
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - name: Lint shell scripts with shellcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t sh_files < <(git ls-files '*.sh')
+          if [ "${#sh_files[@]}" -eq 0 ]; then
+            echo "No tracked *.sh scripts found" >&2
+            exit 1
+          fi
+          shellcheck -S warning "${sh_files[@]}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
+          enable-cache: false
 
-      - name: Install PyYAML
-        run: python3 -B -m pip install --quiet pyyaml
+      - name: Lint Python with ruff (E,F,W,B,S)
+        shell: bash
+        run: |
+          set -euo pipefail
+          uvx ruff check --no-cache --config ruff.toml .
 
-      - name: Run full unittest suite
-        run: python3 -B -m unittest discover -s tests -v
+  test:
+    name: Zero-PII, Skill-Drift & Lifecycle Gate (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - name: Checkout agy-kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Install PyYAML via uv
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv pip install --python "$(command -v python3)" --system --quiet pyyaml
+
+      - name: Run full unittest suite (-W error)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -W error -m unittest discover -s tests -v
+
+      - name: Clean-room fresh-$HOME install smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_home="$(mktemp -d)"
+          trap 'rm -rf "$tmp_home"' EXIT
+          export HOME="$tmp_home"
+          export XDG_CONFIG_HOME="$tmp_home/.config"
+          export XDG_DATA_HOME="$tmp_home/.local/share"
+          export XDG_STATE_HOME="$tmp_home/.local/state"
+          export XDG_CACHE_HOME="$tmp_home/.cache"
+          export XDG_BIN_HOME="$tmp_home/.local/bin"
+          export XDG_RUNTIME_DIR="$tmp_home/run"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 0700 "$XDG_RUNTIME_DIR"
+          ./bootstrap.sh --profile core --target both --skip-packages --json >/dev/null
+          ./bootstrap.sh --doctor --json >/dev/null
+          ./bootstrap.sh --uninstall --json >/dev/null
+          if find . -name '__pycache__' -not -path './.git/*' | grep -q .; then
+            echo "Unexpected __pycache__ generated during clean-room smoke test" >&2
+            exit 1
+          fi
+
+      - name: Deterministic mutation self-test (PII & workflow gates)
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_mut="$(mktemp -d)"
+          trap 'rm -rf "$tmp_mut"' EXIT
+          cp -a . "$tmp_mut/repo"
+
+          # Mutation 1: inject synthetic hardcoded home-path PII violation -> must fail PII gate
+          printf 'leak_path = "/%s/%s/secret"\n' "home" "mutateduser" > "$tmp_mut/repo/mutated_pii_probe.txt"
+          if (cd "$tmp_mut/repo" && python3 -B -W error -m unittest tests.test_no_pii_or_secrets.TestNoPiiOrSecrets.test_entire_repository_contains_zero_pii_or_secrets) >/dev/null 2>&1; then
+            echo "Mutation self-test FAILED: synthetic PII violation was not rejected" >&2
+            exit 1
+          fi
+          rm -f "$tmp_mut/repo/mutated_pii_probe.txt"
+
+          # Mutation 2: unpin actions/checkout SHA in ci.yml -> must fail workflow SHA-pin gate
+          python3 -B - "$tmp_mut/repo/.github/workflows/ci.yml" <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path(sys.argv[1])
+          txt = p.read_text(encoding="utf-8")
+          mutated, count = re.subn(r"actions/checkout@[0-9a-f]{40}", "actions/checkout@v4", txt, count=1)
+          if count != 1:
+              raise SystemExit(f"expected 1 actions/checkout SHA pin, replaced {count}")
+          p.write_text(mutated, encoding="utf-8")
+          PY
+          if (cd "$tmp_mut/repo" && python3 -B -W error -m unittest tests.test_workflows.TestGitHubWorkflows.test_all_workflows_actions_pinned_to_40_char_sha) >/dev/null 2>&1; then
+            echo "Mutation self-test FAILED: unpinned workflow action was not rejected" >&2
+            exit 1
+          fi
+          echo "Mutation self-test PASS: synthetic PII and workflow violations both rejected."
