@@ -1,0 +1,6 @@
+[Unit]
+Description=Weekly read-only trajectory waste & external harness watchlist scout (proposal-only)
+
+[Service]
+Type=oneshot
+ExecStart={{XDG_BIN_HOME}}/agy-harness-scout --run

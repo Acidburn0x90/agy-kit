@@ -1,0 +1,160 @@
+{
+  "session-start-digest": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "{{AGY_CONFIG_DIR}}/scripts/session_start.sh",
+        "timeout": 5
+      }
+    ]
+  },
+  "vault-draft-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|write_to_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/vault_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "polkit-sudo-rewrite": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/polkit_guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "living-memory-stop-sync": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "{{AGY_CONFIG_DIR}}/scripts/memory_stop_sync.py",
+        "timeout": 5
+      }
+    ]
+  },
+  "token-budget-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/token_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "tdd-gate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/tdd_gate.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/tdd_gate.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "{{AGY_CONFIG_DIR}}/scripts/tdd_gate.py",
+        "timeout": 5
+      }
+    ]
+  },
+  "cmd-token-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/cmd_token_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "time-awareness": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "{{AGY_CONFIG_DIR}}/scripts/time_awareness.py",
+        "timeout": 5
+      }
+    ]
+  },
+  "cross-session-coord": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "{{AGY_CONFIG_DIR}}/scripts/coord_guard.py",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|write_to_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/coord_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file|view_file|edit_file|write_file|replace_file_content|write_to_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/coord_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Packaging / build artifacts (anchored so modules/skills/build/ stays tracked)
+/build/
+/dist/
+/target/
+*.egg-info/
+.venv/
+venv/
+
+# Local user configuration & secrets (never commit)
+agy-kit.toml
+.env
+.env.*
+*.pem
+*.key
+*.bak
+
+# Knowledge graph & analysis outputs
+graphify-out/
+.graphify/
+
+# OS / editor artifacts
+.DS_Store
+*.swp
+*~

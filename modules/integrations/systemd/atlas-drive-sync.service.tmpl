@@ -1,0 +1,7 @@
+[Unit]
+Description=Secret-gated Atlas vault remote sync
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{XDG_BIN_HOME}}/atlas-drive-sync

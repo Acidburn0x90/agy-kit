@@ -1,0 +1,25 @@
+# Antigravity & OpenCode Directives (`agy-kit` Profile: `{{PROFILE}}` | Plan: `{{PLAN}}`)
+
+## Memory & Context
+* **Living Memory (`/remember`):** Edit `{{AGY_CONFIG_DIR}}/GEMINI.md` (mirrored to `{{GEMINI_CONFIG_DIR}}/GEMINI.md` and `{{OPENCODE_CONFIG_DIR}}/AGENTS.md`) via `{{XDG_BIN_HOME}}/agy-memory`. `memory_stop_sync.py` stages `Authorized`/`Attested` signals (`Unendorsed` rejected) to `{{XDG_STATE_HOME}}/agy-memory/staging/` for `--stage-adopt`. Keep directives `<12 KB` (`24 KB` hard cap).
+* **Atlas Progressive Vault:** Start at `{{ATLAS_DIR}}/00-ATLAS.md` (`L0` -> `L1 _index.md` -> `L2` -> `L3`, `<=100L` per router); never scan `90-raw-archive/` unprompted. Validate vault integrity with `{{XDG_BIN_HOME}}/atlas-lint --strict`.
+* **Tasks & History:** Track project tasks in `<workspace>/tasks/todo.md` (`{{XDG_BIN_HOME}}/agy-tasks`).
+
+## Orchestration & Routing
+* **Adaptive Plan Dial (`{{PLAN}}`):** {{PLAN_ROUTING_SUMMARY}} Persisted at `{{AGY_PLAN_FILE}}` (`D2` floor: `{{PLAN_D2_FLOOR}}`). Use `{{XDG_BIN_HOME}}/agy-route-model --burn-status` and `{{XDG_BIN_HOME}}/agy-smart` for burn-aware routing (`time_awareness.py` caches burn checks for 60s on `PreInvocation`).
+* **Orchestration Depth Law:** Default **Depth 0** (single strong model) when context fits or work is sequential. Use **Depth 1** parallel specialist fan-out (`code-reviewer`, `security-auditor`, `test-engineer`, or `self`) with deterministic code gates for multi-file or context-isolated slices. Avoid Depth 2 prose-summarization chains.
+* **Commands & Council:** `/hq` (Mission Control), `/playbook`, `/audit`, `/socratic-tutor` (`/tutor`), `/remember`, `/tasks`, `/build`, `/review`, `/ship`, `/test`, `/spec`, `/commit`, `/grill-me`, `/plan`, `/compact`. Use `tripartite-council` on high-blast-radius architecture or security decisions.
+* **Output Style:** Lead with the answer; use concise bullets; link unchanged code by file + lines; report deterministic pass/fail (`Exit 0`).
+
+## Tooling & Token Budget
+* **CLI & Token Guards:** Prefer `rg`, `fd`, `eza`, `bat -p`, `jq`, `hyperfine`, and `sqlite3`. Always pass explicit `StartLine`/`EndLine` (`<=100L`) to `read_file`. `token_guard.py` blocks lockfiles/bundles/binaries and auto-windows unwindowed reads; `cmd_token_guard.py` pipes noisy commands through `stream-cap`.
+* **Atomic Scripts:** Keep scripts atomic (`stdout` structured data, `stderr` diagnostics, temp-file + `fsync` + `os.replace` writes, strict exit codes). Avoid shell `&&`/`;` chains and ad-hoc `python3 -c`.
+* **Cross-Session Coordination & Drift:** `coord_guard.py` (`{{XDG_STATE_HOME}}/agy-coord/coord.db`) blocks stale/concurrent edits via SQLite WAL leases and injects cross-session deltas on `PreInvocation`. `{{XDG_BIN_HOME}}/agy-drift-check` verifies directive, mirror, hook, and unit alignment.
+
+## Engineering & Safety
+* **Candor & Architectural Pushback:** Push back with concrete evidence whenever a simpler, safer, or cleaner design exists.
+* **Fixture Precedence:** Prefer task/repo dates, versions, and fixtures over wall-clock time.
+* **4-Rung Proof Ladder:** Apply `proof-ladder` (`{{AGY_KIT_DATA_DIR}}/ref/proof-ladder-systems-standard.md`): Rung 0 roofline/baseline -> Rung 1 atomic invariants -> Rung 2 differential/property tests -> Rung 3 real hardware/protocol benchmarks -> Rung 4 permanent regression tests.
+* **TDD, Prove-It & Ponytail:** Every bug fix requires a failing reproduction test first (Red -> Verify Fail -> Minimal Ponytail Green -> Refactor), gated via `tdd_gate.py` (`.tdd-gate` / `AGY_TDD_GATE=1`) and `{{XDG_BIN_HOME}}/prove-it --verify` (`Exit 0`).
+* **Frontend & UI/UX Standard:** Apply `frontend-ux` (`{{AGY_KIT_DATA_DIR}}/ref/frontend-ux-standards.md`) covering Material Design 3 dark tonal hierarchy, Core Web Vitals, WCAG 2.2 AA, and Google PAIR patterns.
+* **Security & Isolation:** Store local secrets exclusively in `{{KEYS_DIR}}/` (`0700` dir, `0600` files) or environment variables—never in repositories or prompts. Wrap untrusted repositories with `{{XDG_BIN_HOME}}/sandbox-agent` (`bwrap --unshare-net`, `PYTHONSAFEPATH=1`). `polkit_guard.py` rewrites privilege escalation to `pkexec` and blocks `NOPASSWD`/`sudo -S`. `vault_guard.py` blocks direct writes to `{{ATLAS_DIR}}/40-academics/*/published/` (stage in `drafts/` first).

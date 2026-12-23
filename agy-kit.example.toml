@@ -1,0 +1,83 @@
+# agy-kit.example.toml — Portable Bare-Linux Agent Harness Configuration
+# Copy to `agy-kit.toml` (gitignored) to customize locally.
+# Every path supports $HOME, $XDG_CONFIG_HOME, $XDG_DATA_HOME,
+# $XDG_STATE_HOME, $XDG_BIN_HOME, and $XDG_RUNTIME_DIR expansion.
+
+[general]
+default_profile = "core"           # minimal | core | research | full
+plan = "ai-ultra"                  # free | ai-plus | ai-pro-trial | ai-pro | ai-ultra | workspace-starter | team-standard | team-premium | workspace-payg | gcp-payg | gemini-enterprise | local-only
+target = "agy"                     # agy | opencode | both
+link_strategy = "symlink"          # symlink | copy
+link_opencode_agents = true        # When target=agy, link $XDG_CONFIG_HOME/opencode/AGENTS.md -> GEMINI.md
+install_packages = false           # Set true (or pass --install-packages) to invoke pacman/apt/dnf
+
+[paths]
+config_home = "$XDG_CONFIG_HOME"
+data_home = "$XDG_DATA_HOME"
+state_home = "$XDG_STATE_HOME"
+bin_home = "$XDG_BIN_HOME"
+agy_config_dir = "$XDG_CONFIG_HOME/agy"
+kit_config_dir = "$XDG_CONFIG_HOME/agy-kit"
+kit_data_dir = "$XDG_DATA_HOME/agy-kit"
+kit_state_dir = "$XDG_STATE_HOME/agy-kit"
+gemini_config_dir = "$HOME/.gemini/config"
+opencode_config_dir = "$XDG_CONFIG_HOME/opencode"
+atlas_dir = "$XDG_DATA_HOME/atlas"
+keys_dir = "$XDG_CONFIG_HOME/keys"
+systemd_user_dir = "$XDG_CONFIG_HOME/systemd/user"
+
+[profiles.minimal]
+description = "Sanitized GEMINI.md/AGENTS.md directives plus core token and stream output caps."
+modules = ["directives", "minimal_hooks"]
+packages_arch = ["git", "python", "ripgrep", "jq"]
+packages_apt = ["git", "python3", "ripgrep", "jq"]
+packages_dnf = ["git", "python3", "ripgrep", "jq"]
+
+[profiles.core]
+extends = "minimal"
+description = "Full deterministic hook harness (SQLite WAL coord, TDD gate, Prove-It, Polkit, bwrap sandbox) and 14 core skills."
+modules = ["full_hooks", "skills", "ref_standards"]
+packages_arch = ["fd", "bat", "eza", "bubblewrap", "sqlite"]
+packages_apt = ["fd-find", "bat", "eza", "bubblewrap", "sqlite3"]
+packages_dnf = ["fd-find", "bat", "eza", "bubblewrap", "sqlite"]
+
+[profiles.research]
+extends = "core"
+description = "Progressive L0-L3 Atlas Vault starter, strict atlas-lint, optional Rust workspace build, and local-first decision_engine."
+modules = ["atlas_starter", "decision_engine"]
+packages_arch = ["rust"]
+packages_apt = ["cargo", "rustc"]
+packages_dnf = ["cargo", "rust"]
+
+[profiles.full]
+extends = "research"
+description = "Complete workstation stack adding systemd --user timers (drift, audit, dream, sync) and secret-gated ntfy alerts."
+modules = ["systemd_units", "ntfy_hook"]
+packages_arch = ["rclone", "hyperfine"]
+packages_apt = ["rclone", "hyperfine"]
+packages_dnf = ["rclone", "hyperfine"]
+
+[integrations.decision_engine]
+local_url = "http://127.0.0.1:11437/v1/chat/completions"
+local_model = "qwen3.5-4b-drafter"
+cloud_endpoint = "https://generativelanguage.googleapis.com/v1beta/decisions"
+cloud_model = "gemini-decision-2"
+api_key_file = "$XDG_CONFIG_HOME/keys/gemini_api_key"
+pass_threshold = 0.85
+
+[integrations.ntfy]
+enabled = false
+server_url = "https://ntfy.example.invalid"
+topic = "agy-alerts"
+token_file = "$XDG_CONFIG_HOME/keys/ntfy_token"
+
+[integrations.atlas_drive]
+enabled = false
+remote_name = "gdrive-atlas"
+rclone_config = "$XDG_CONFIG_HOME/keys/rclone.conf"
+
+[integrations.rust_tools]
+source_dir = ""
+tarball_path = ""
+keep_cargo_cache = false
+crates = ["atlas-rs", "vault-ctl", "research-rs"]

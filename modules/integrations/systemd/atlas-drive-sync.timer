@@ -1,0 +1,10 @@
+[Unit]
+Description=Every-30-min secret-gated Atlas remote sync
+
+[Timer]
+OnCalendar=*:0/30
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

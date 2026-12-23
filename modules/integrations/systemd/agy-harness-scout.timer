@@ -1,0 +1,10 @@
+[Unit]
+Description=Run agy-harness-scout weekly on Sunday 04:30 (proposal-only)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

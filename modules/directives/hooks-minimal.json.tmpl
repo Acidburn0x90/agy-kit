@@ -1,0 +1,32 @@
+{
+  "token-budget-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "read_file|view_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/token_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "cmd-token-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{AGY_CONFIG_DIR}}/scripts/cmd_token_guard.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

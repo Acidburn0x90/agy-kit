@@ -1,0 +1,20 @@
+# OpenCode Directives (`agy-kit` Profile: `{{PROFILE}}` | Plan: `{{PLAN}}`)
+
+## Plan-Aware Routing & Burn Protection
+* **Active Plan Dial:** `{{PLAN}}` (`{{PLAN_LABEL}}`) — persisted at `{{AGY_PLAN_FILE}}` and mirrored in `{{OPENCODE_CONFIG_DIR}}/agy-router.json`.
+* **Routing Policy:** {{PLAN_ROUTING_SUMMARY}}
+* **D2 Quality-Floor Invariant:** Never silently downgrade `D2` deep architecture/systems/security tasks below `{{PLAN_D2_FLOOR}}`; surface an explicit burn warning instead.
+* **Smart Offload & Burn Tracking:** Use `{{XDG_BIN_HOME}}/agy-route-model --burn-status` for local zero-scraping 5h/7d burn velocity and `{{XDG_BIN_HOME}}/agy-smart "<task>"` (dry-run default, `--exec` opt-in) to offload `D0` work to local `$0` models under `amber`/`red` burn pressure.
+
+## Memory & Progressive Vault
+* **Directives Hygiene:** Keep `{{OPENCODE_CONFIG_DIR}}/AGENTS.md` under `12 KB` (`24 KB` hard cap).
+* **Atlas Progressive Vault:** Start at `{{ATLAS_DIR}}/00-ATLAS.md` (`L0` -> `L1 _index.md` -> `L2` -> `L3`, `<=100L` per router); never scan `90-raw-archive/` unprompted. Validate with `{{XDG_BIN_HOME}}/atlas-lint --strict`.
+* **Tasks & Coordination:** Track tasks in `<workspace>/tasks/todo.md` (`{{XDG_BIN_HOME}}/agy-tasks`). Run `{{XDG_BIN_HOME}}/agy-drift-check --check` to audit alignment.
+
+## Engineering, Proof Ladder & Safety
+* **Candor & Architectural Pushback:** Push back with concrete evidence whenever a simpler, safer, or cleaner architecture exists.
+* **Fixture Precedence:** Prefer task/repo dates, versions, and fixtures over wall-clock time.
+* **4-Rung Proof Ladder:** Apply `{{AGY_KIT_DATA_DIR}}/ref/proof-ladder-systems-standard.md` (baseline -> atomic invariants -> differential/property tests -> real benchmarks -> regression tests).
+* **TDD & Prove-It:** Every bug fix adds a failing regression test first (Red -> Minimal Green -> Refactor), verified with `{{XDG_BIN_HOME}}/prove-it --verify` (`Exit 0`).
+* **Frontend & UI/UX Standard:** Apply `{{AGY_KIT_DATA_DIR}}/ref/frontend-ux-standards.md` (Material Design 3, Core Web Vitals, WCAG 2.2 AA, Google PAIR).
+* **CLI & Security Hygiene:** Prefer `rg`, `fd`, `eza`, `bat -p`, `jq`, `hyperfine`, and `sqlite3`. Pipe noisy outputs through `{{XDG_BIN_HOME}}/stream-cap`. Store secrets only in `{{KEYS_DIR}}/` (`0700`/`0600`) or env vars. Wrap untrusted repos in `{{XDG_BIN_HOME}}/sandbox-agent`.

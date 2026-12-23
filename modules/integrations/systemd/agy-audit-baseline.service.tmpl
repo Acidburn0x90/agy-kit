@@ -1,0 +1,6 @@
+[Unit]
+Description=Weekly deterministic zero-token audit baseline
+
+[Service]
+Type=oneshot
+ExecStart={{XDG_BIN_HOME}}/agy-audit-baseline --write-baseline

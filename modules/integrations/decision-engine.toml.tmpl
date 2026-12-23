@@ -1,0 +1,9 @@
+# decision-engine.toml — Local-first semantic rubric & routing configuration
+# Secrets are never stored here; set GEMINI_API_KEY or store a 0600 key file at api_key_file.
+
+local_url = "{{DECISION_LOCAL_URL}}"
+local_model = "{{DECISION_LOCAL_MODEL}}"
+cloud_endpoint = "{{DECISION_CLOUD_ENDPOINT}}"
+cloud_model = "{{DECISION_CLOUD_MODEL}}"
+api_key_file = "{{DECISION_API_KEY_FILE}}"
+pass_threshold = {{DECISION_PASS_THRESHOLD}}

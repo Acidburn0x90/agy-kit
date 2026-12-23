@@ -1,0 +1,6 @@
+[Unit]
+Description=Read-only Auto Dream living-memory consolidation check
+
+[Service]
+Type=oneshot
+ExecStart={{XDG_BIN_HOME}}/agy-dream --write-report

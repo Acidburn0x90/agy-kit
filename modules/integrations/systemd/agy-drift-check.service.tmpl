@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily deterministic directives, hook, mirror, and systemd unit drift audit
+
+[Service]
+Type=oneshot
+ExecStart={{XDG_BIN_HOME}}/agy-drift-check --check
