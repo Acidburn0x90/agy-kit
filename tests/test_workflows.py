@@ -282,6 +282,11 @@ class TestGitHubWorkflows(unittest.TestCase):
         self.assertEqual(len(gh_updates), 1, "Expected weekly github-actions update rule in dependabot.yml")
         self.assertEqual(gh_updates[0].get("directory"), "/")
         self.assertEqual(gh_updates[0].get("schedule", {}).get("interval"), "weekly")
+        self.assertEqual(
+            gh_updates[0].get("groups"),
+            {"github-actions": {"patterns": ["*"]}},
+            "dependabot.yml must group github-actions updates under patterns: ['*']",
+        )
 
         sec_path = REPO_ROOT / "SECURITY.md"
         self.assertTrue(sec_path.is_file(), "Missing SECURITY.md")
@@ -309,6 +314,50 @@ class TestGitHubWorkflows(unittest.TestCase):
                     run_cmd,
                     f"release.yml: job '{job_id}' step[{idx}] ({step.get('name', '?')}) must enable set -euo pipefail",
                 )
+
+    def test_exact_pinned_pyyaml_and_conditional_release_build_rust(self) -> None:
+        pin_re = re.compile(r"uv pip install [^\n]*\bpyyaml==\d+\.\d+\.\d+\b")
+        unpinned_re = re.compile(r"uv pip install [^\n]*\bpyyaml(?!==\d+\.\d+\.\d+)\b")
+
+        for wf_name in ("ci.yml", "release.yml"):
+            wf_text = (WORKFLOWS_DIR / wf_name).read_text(encoding="utf-8")
+            self.assertRegex(
+                wf_text,
+                pin_re,
+                f"{wf_name} must exact-pin pyyaml==<ver> in uv pip install",
+            )
+            self.assertNotRegex(
+                wf_text,
+                unpinned_re,
+                f"{wf_name} must not have unpinned pyyaml in uv pip install",
+            )
+
+        rel_doc = yaml.safe_load((WORKFLOWS_DIR / "release.yml").read_text(encoding="utf-8"))
+        verify_job = rel_doc["jobs"]["verify"]
+        verify_outputs = verify_job.get("outputs", {})
+        self.assertIn(
+            "rust_cfg",
+            verify_outputs,
+            "release.yml verify job must expose rust_cfg output",
+        )
+
+        build_job = rel_doc["jobs"]["build-rust"]
+        self.assertEqual(
+            build_job.get("if"),
+            "needs.verify.outputs.rust_cfg == 'true'",
+            "release.yml build-rust job must be gated on needs.verify.outputs.rust_cfg == 'true'",
+        )
+
+        sign_job = rel_doc["jobs"]["sign-and-release"]
+        self.assertEqual(
+            sign_job.get("needs"),
+            ["verify", "build-rust"],
+            "release.yml sign-and-release must depend on both verify and build-rust",
+        )
+        sign_if = str(sign_job.get("if", ""))
+        self.assertIn("needs.verify.result == 'success'", sign_if)
+        self.assertIn("needs.build-rust.result == 'skipped'", sign_if)
+        self.assertIn("needs.build-rust.result == 'success'", sign_if)
 
 
 if __name__ == "__main__":

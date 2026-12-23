@@ -22,9 +22,35 @@ jobs:
   verify:
     name: Zero-PII & Lifecycle Gates
     runs-on: ubuntu-24.04
+    outputs:
+      rust_cfg: ${{ steps.rust_cfg.outputs.enabled }}
+      rust_repo: ${{ steps.rust_cfg.outputs.repo }}
+      rust_ref: ${{ steps.rust_cfg.outputs.ref }}
     steps:
       - name: Checkout agy-kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect Rust workspace configuration
+        id: rust_cfg
+        shell: bash
+        env:
+          INPUT_REPO: ${{ inputs.rust_workspace_repo }}
+          VAR_REPO: ${{ vars.RUST_WORKSPACE_REPO }}
+          INPUT_REF: ${{ inputs.rust_workspace_ref }}
+        run: |
+          set -euo pipefail
+          repo="${INPUT_REPO:-}"
+          if [ -z "$repo" ]; then
+            repo="${VAR_REPO:-}"
+          fi
+          ref="${INPUT_REF:-main}"
+          enabled="false"
+          if [ -n "$repo" ] || [ -f "Cargo.toml" ] || [ -f "rust-workspace/Cargo.toml" ]; then
+            enabled="true"
+          fi
+          echo "enabled=${enabled}" >> "$GITHUB_OUTPUT"
+          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -37,7 +63,7 @@ jobs:
           enable-cache: false
 
       - name: Install PyYAML for workflow validation
-        run: uv pip install --python "$(command -v python3)" --system --quiet pyyaml
+        run: uv pip install --python "$(command -v python3)" --system --quiet pyyaml==6.0.5
 
       - name: Run full unittest verification suite
         run: python3 -B -W error -m unittest discover -s tests -p "test_*.py" -v
@@ -45,6 +71,7 @@ jobs:
   build-rust:
     name: Build & Package (${{ matrix.target }})
     needs: verify
+    if: needs.verify.outputs.rust_cfg == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -60,33 +87,15 @@ jobs:
       - name: Checkout agy-kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Resolve Rust workspace repository
-        id: rust_cfg
-        shell: bash
-        env:
-          INPUT_REPO: ${{ inputs.rust_workspace_repo }}
-          VAR_REPO: ${{ vars.RUST_WORKSPACE_REPO }}
-          INPUT_REF: ${{ inputs.rust_workspace_ref }}
-        run: |
-          set -euo pipefail
-          repo="${INPUT_REPO:-}"
-          if [ -z "$repo" ]; then
-            repo="${VAR_REPO:-}"
-          fi
-          ref="${INPUT_REF:-main}"
-          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
-          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
-
       - name: Checkout Rust workspace (when configured)
-        if: steps.rust_cfg.outputs.repo != ''
+        if: needs.verify.outputs.rust_repo != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ steps.rust_cfg.outputs.repo }}
-          ref: ${{ steps.rust_cfg.outputs.ref }}
+          repository: ${{ needs.verify.outputs.rust_repo }}
+          ref: ${{ needs.verify.outputs.rust_ref }}
           path: rust-workspace
 
       - name: Install Rust toolchain & zstd
-        if: steps.rust_cfg.outputs.repo != ''
         shell: bash
         run: |
           set -euo pipefail
@@ -95,7 +104,6 @@ jobs:
           rustup target add "${{ matrix.target }}"
 
       - name: Build stripped release binaries
-        if: steps.rust_cfg.outputs.repo != ''
         shell: bash
         env:
           CARGO_PROFILE_RELEASE_LTO: "true"
@@ -105,24 +113,30 @@ jobs:
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "s"
         run: |
           set -euo pipefail
+          manifest="rust-workspace/Cargo.toml"
+          if [ ! -f "$manifest" ] && [ -f "Cargo.toml" ]; then
+            manifest="Cargo.toml"
+          fi
           cargo build --release --locked \
-            --manifest-path rust-workspace/Cargo.toml \
+            --manifest-path "$manifest" \
             --target "${{ matrix.target }}" \
             -p atlas-rs -p vault-ctl -p research-rs
 
       - name: Package deterministic .tar.zst archive
-        if: steps.rust_cfg.outputs.repo != ''
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
+          bin_dir="rust-workspace/target/${{ matrix.target }}/release"
+          if [ ! -d "$bin_dir" ] && [ -d "target/${{ matrix.target }}/release" ]; then
+            bin_dir="target/${{ matrix.target }}/release"
+          fi
           python3 -B scripts/package_rust_release.py \
-            --bin-dir "rust-workspace/target/${{ matrix.target }}/release" \
+            --bin-dir "$bin_dir" \
             --output "dist/agy-kit-rust-linux-${{ matrix.arch }}.tar.zst" \
             --json
 
       - name: Upload architecture tarball artifact
-        if: steps.rust_cfg.outputs.repo != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agy-kit-rust-${{ matrix.arch }}
@@ -131,7 +145,8 @@ jobs:
 
   sign-and-release:
     name: Checksums, Detached Signatures & GitHub Release
-    needs: build-rust
+    needs: [verify, build-rust]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.build-rust.result == 'success' || needs.build-rust.result == 'skipped') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -141,6 +156,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download built Rust tarball artifacts
+        if: needs.build-rust.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: agy-kit-rust-*

@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          uv pip install --python "$(command -v python3)" --system --quiet pyyaml
+          uv pip install --python "$(command -v python3)" --system --quiet pyyaml==6.0.5
 
       - name: Run full unittest suite (-W error)
         shell: bash
