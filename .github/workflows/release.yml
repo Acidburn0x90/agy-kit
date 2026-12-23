@@ -48,9 +48,11 @@ jobs:
           if [ -n "$repo" ] || [ -f "Cargo.toml" ] || [ -f "rust-workspace/Cargo.toml" ]; then
             enabled="true"
           fi
-          echo "enabled=${enabled}" >> "$GITHUB_OUTPUT"
-          echo "repo=${repo}" >> "$GITHUB_OUTPUT"
-          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          {
+            echo "enabled=${enabled}"
+            echo "repo=${repo}"
+            echo "ref=${ref}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
