@@ -1,5 +1,6 @@
 # `agy-kit` — Bare-Linux Deterministic Agent Harness & Bootstrapper
 
+[![CI](https://github.com/Acidburn0x90/agy-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/Acidburn0x90/agy-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![GitDiagram](https://img.shields.io/badge/Architecture-GitDiagram-6366f1.svg)](https://gitdiagram.com/Acidburn0x90/agy-kit)
 

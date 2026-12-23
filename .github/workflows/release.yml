@@ -32,7 +32,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install PyYAML for workflow validation
-        run: python3 -m pip install --quiet pyyaml
+        run: python3 -B -m pip install --quiet pyyaml
 
       - name: Run full unittest verification suite
         run: python3 -B -m unittest discover -s tests -p "test_*.py" -v
@@ -157,11 +157,14 @@ jobs:
           done
 
       - name: Optional Minisign detached signatures
-        if: ${{ secrets.MINISIGN_SECRET_KEY != '' }}
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
+          if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
+            echo "MINISIGN_SECRET_KEY not configured; skipping optional Minisign signatures."
+            exit 0
+          fi
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends minisign
           key_file="$(mktemp)"
