@@ -10,6 +10,8 @@ Portable, secret-free, 100% Python-stdlib + POSIX/bash bootstrapper and guardrai
 
 > **New here or evaluating the engineering?** Start with **[docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md)** — a 1-page architecture brief, real benchmark summary, 5-minute live demo, and skeptical CS-major FAQ.
 
+> **Why deterministic guardrails beat prompt wishes:** Prompts are probabilistic suggestions — under long context or concurrent load, models forget them. `agy-kit` puts hard code gates (`agy_shell_lex.py` POSIX shell parsing, `bwrap --new-session` sandboxing, `0600` SQLite WAL CAS edit leases, `polkit_guard.py`, and mutation-tested `prove-it --verify` / `agy-eval`) *between* the agent and the OS. Every tool call, diff, and test run is plain, inspectable, and reproducible.
+
 ---
 
 ## Architecture
@@ -141,10 +143,32 @@ cp agy-kit.example.toml agy-kit.toml
 | Companion Component | Purpose & XDG Integration | Key Engineering Properties |
 | :--- | :--- | :--- |
 | **`agy-eval` (UK AISI `inspect_ai`)** | Isolated `uv` evaluation harness invoked via `$XDG_BIN_HOME/agy-eval` | Deterministic outcome-graded hook invariants (`pass@k` / `pass^k`), empirical guardrail ablation (`--ablate <guard>`), per-rule prompt-token ROI `sweep`, and confidence-gated `$0` local blind judge calibration (`calibrate`, JEV `τ` gating). |
-| **`paper_radar`** | Pure-stdlib frontier paper discovery daemon feeding `$XDG_STATE_HOME/atlas/` queues | Polls Hugging Face Daily Papers + arXiv Atom (`cs.AI`, `cs.MA`, `cs.SE`) with bounded reads and `<=10s` timeouts, deduplicates across 4 local sources (arXiv ID + normalized title), applies anti-mashup filters, and degrades gracefully offline. |
-| **`research-rs` (Federated Retrieval)** | Native Rust binary installed to `$XDG_BIN_HOME/research-rs` via `--rust-src` or signed `--rust-tarball` | Multi-provider academic federation (**OpenAlex**, **arXiv Atom**, **Crossref**, **HN Algolia**, plus optional SearXNG/Brave), bounded Critic->Repair chapter synthesis, and strict `$XDG_BIN_HOME/atlas-lint --strict-l3` frontmatter parity. |
+| **`paper_radar`** | Pure-stdlib frontier paper discovery daemon feeding `$XDG_STATE_HOME/atlas/` queues | Polls Hugging Face Daily Papers + dual-track arXiv Atom (`cs.AI/MA/SE` + `cs.CR/OS/DC`) with bounded reads and `<=10s` timeouts, deduplicates across 4 local sources (arXiv ID + normalized title), applies anti-mashup filters, and degrades gracefully offline. |
+| **`research-rs` (Federated Retrieval)** | Native Rust binary installed to `$XDG_BIN_HOME/research-rs` via `--rust-src` or signed `--rust-tarball` | Multi-provider academic federation (**OpenAlex**, **arXiv Atom**, **Crossref**, **HN Algolia**, plus optional SearXNG/Brave), explicit `--domain` routing, bounded Critic->Repair chapter synthesis (with negated-caveat filtering), and strict `$XDG_BIN_HOME/atlas-lint --strict-l3` frontmatter parity. |
 
 See **[docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md)** for exact benchmark numbers, ablation deltas, and live verification commands.
+
+---
+
+## Verified v2.2 Portfolio & Benchmarks (`$0` SHA-Pinned CI)
+
+All three public repositories ship under Apache-2.0 with `SECURITY.md`, weekly grouped Dependabot, `Zero-PII` scanning, and 40-char SHA-pinned Node-24 GitHub Actions workflows (`0` warnings, `0` annotations, `0` CVEs).
+
+| Repository | Role & Stack | Tests & Coverage | Remote CI |
+| :--- | :--- | :--- | :--- |
+| **[`Acidburn0x90/agy-kit`](https://github.com/Acidburn0x90/agy-kit)** | Bare-Linux harness, hooks, `bwrap` sandbox, 15 skills, atomic installer | **`53/53`** unittest (`-W error::ResourceWarning`), `prove-it PROVEN` | CI **`22s`** · Release **`46s`** |
+| **[`Acidburn0x90/agy-eval`](https://github.com/Acidburn0x90/agy-eval)** | Agent evaluation & blind-judge suite on UK AISI `inspect_ai 0.3.298` | **`95/95`** pytest (`80.06%` CI cov vs `75%` floor) + `24/24` hook reg | CI **`38s`** (`0` warn) |
+| **[`Acidburn0x90/homelab-rs`](https://github.com/Acidburn0x90/homelab-rs)** | 5-crate Rust workspace (`atlas-rs`, `homelab-core`, `ldr-router-rs`, `research-rs`, `vault-ctl`) | **`163/163`** workspace tests (`0` clippy warnings, `0` `cargo-deny` warn) | CI **`23s`** warm / **`30s`** cold |
+
+Measured local & pipeline speedups (Before → After):
+
+| Subsystem / Benchmark | Before | After | Delta |
+| :--- | ---: | ---: | ---: |
+| Full local verification baseline (`agy-audit-baseline`) | `27.99 s` | **`2.27–2.60 s`** | **`10.8×–12.3×` faster** |
+| Federated retrieval (`research-rs`, 5 providers) | `7.00 s` | **`1.38 s`** (`776 ms` ops) | **`5.08×` faster (`-80.3%`)** |
+| `paper_radar` warm CLI (30m atomic JSON cache) | `856 ms` | **`37.7 ms`** | **`22.7×` faster (`-95.6%`)** |
+| `test_polkit_guard.py` (in-process `main()` + 3 CLI smokes) | `3.88 s` | **`0.064 s`** | **`60×` faster** |
+| Shared POSIX shell lexer (`agy_shell_lex.py`) | `2,516` LOC | **`2,011` LOC** | **`-505` net (`-944` in hooks)** |
 
 ---
 
