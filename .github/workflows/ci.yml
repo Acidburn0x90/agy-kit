@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   lint:
-    name: Static Lint (actionlint, shellcheck, ruff)
+    name: Static Lint (actionlint, shellcheck, ruff, docs)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout agy-kit
@@ -60,6 +60,23 @@ jobs:
         run: |
           set -euo pipefail
           uvx ruff==0.17.8 check --no-cache --config ruff.toml .
+
+      - name: Set up Python 3.12 for doc-sync gate
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML via uv for test discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv pip install --python "$(command -v python3)" --system --quiet pyyaml==6.0.5
+
+      - name: Verify generated docs match repo truth
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync_docs.py --check
 
   test:
     name: Zero-PII, Skill-Drift & Lifecycle Gate (Python ${{ matrix.python-version }})

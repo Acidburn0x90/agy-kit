@@ -96,14 +96,70 @@ Run these XDG-portable commands directly in a terminal to verify every claim liv
 | Path | Purpose |
 | :--- | :--- |
 | `bootstrap.sh` / `agy_kit/` | Dry-run, install, doctor, hot-plan switch, and clean uninstall |
-| `modules/hooks/` | 18 shareable deterministic `PreToolUse` / `PostToolUse` / `Stop` hook modules |
-| `modules/skills/` | 15 workflow skills incl. `/hq`, `/audit`, `/build`, `/test`, `/review`, `/ship`, `/security-and-hardening` |
-| `modules/integrations/` | 5 `systemd --user` timers (`agy-harness-scout`, `agy-audit-baseline`, etc.) & `decision_engine` |
+| `modules/hooks/` | Shareable deterministic `PreToolUse` / `PostToolUse` / `Stop` hook modules (live count below) |
+| `modules/skills/` | Portable workflow skills incl. `/hq`, `/audit`, `/build`, `/test`, `/review`, `/ship`, `/security-and-hardening` (live list below) |
+| `modules/integrations/` | Optional `systemd --user` timers, templates, and `decision_engine` (live count below) |
 | `modules/atlas-starter/` | Progressive `L0 -> L3` Atlas vault skeleton + stdlib `atlas-lint` |
+| `scripts/sync_docs.py` | Stdlib-only repo-truth doc sync & CI drift gate |
 | `docs/SYSTEM-QUICKREF.md` | This zero-PII architecture overview & demo guide |
 | `tests/test_no_pii_or_secrets.py` | Automated secret, PII, and contract boundary check |
 | `tests/test_bootstrap_lifecycle.py` | Isolated `$HOME` lifecycle & `bwrap` air-gapped verification |
 | `LICENSE` / `SECURITY.md` | `Apache-2.0` license and threat-model / reporting rules |
+
+### Live Repository Truth
+
+<!-- BEGIN:AUTOGEN:METRICS -->
+| Metric | Count | Details |
+| :--- | ---: | :--- |
+| **Workflow Skills** | **`15`** | `modules/skills/*/SKILL.md` |
+| **Hook Modules** | **`17`** `.py` | `18` total files in `modules/hooks/` + `1` POSIX shell (`session_start.sh`) |
+| **Integrations** | **`6`** `.py` | `2` `.toml.tmpl` templates + `5` `systemd --user` timer/service pairs (`18` files) |
+| **Profiles** | **`4`** | `minimal`, `core`, `research`, `full` |
+| **Unit Tests** | **`59`** | Discovered across `7` `tests/test_*.py` files via `unittest` |
+<!-- END:AUTOGEN:METRICS -->
+
+### Pinned CI Toolchain (`.github/workflows/ci.yml`)
+
+<!-- BEGIN:AUTOGEN:CI_TOOLCHAIN -->
+| Component | Pinned Value | Source |
+| :--- | :--- | :--- |
+| **Runner** | `ubuntu-24.04` | `.github/workflows/ci.yml` |
+| **Python Matrix** | `3.12`, `3.13` | `.github/workflows/ci.yml` |
+| **`actionlint`** | `1.7.12` | SHA-256 verified release binary |
+| **`ruff`** | `0.17.8` | `uvx ruff==0.17.8 check --config ruff.toml .` |
+| **`pyyaml`** | `6.0.5` | Exact-pinned via `uv pip install` |
+| **SHA-Pinned Actions** | `actions/checkout` (`v7.0.1`), `actions/setup-python` (`v7.1.0`), `astral-sh/setup-uv` (`v10.4.2`) | 40-char commit SHA pins |
+<!-- END:AUTOGEN:CI_TOOLCHAIN -->
+
+### Profile Matrix
+
+<!-- BEGIN:AUTOGEN:PROFILES -->
+Live profile definitions (`4` profiles verified against `agy-kit.example.toml` and `agy_kit/config.py`):
+
+| Profile | Extends | Added Modules | Live Module Counts |
+| :--- | :--- | :--- | :--- |
+| `minimal` | — | `directives`, `minimal_hooks` | — |
+| `core` | `minimal` | `full_hooks`, `skills`, `ref_standards` | 17 `.py` + 1 `.sh`, 15 skills |
+| `research` | `core` | `atlas_starter`, `decision_engine` | — |
+| `full` | `research` | `systemd_units`, `ntfy_hook` | 5 timer/service pairs |
+<!-- END:AUTOGEN:PROFILES -->
+
+### Skills, Hooks & Integrations Inventory
+
+<!-- BEGIN:AUTOGEN:SKILLS -->
+**Skills (`15`):** [`audit`](../modules/skills/audit/SKILL.md), [`build`](../modules/skills/build/SKILL.md), [`frontend-ux`](../modules/skills/frontend-ux/SKILL.md), [`hq`](../modules/skills/hq/SKILL.md), [`playbook`](../modules/skills/playbook/SKILL.md), [`proof-ladder`](../modules/skills/proof-ladder/SKILL.md), [`remember`](../modules/skills/remember/SKILL.md), [`review`](../modules/skills/review/SKILL.md), [`security-and-hardening`](../modules/skills/security-and-hardening/SKILL.md), [`ship`](../modules/skills/ship/SKILL.md), [`socratic-tutor`](../modules/skills/socratic-tutor/SKILL.md), [`spec`](../modules/skills/spec/SKILL.md), [`tasks`](../modules/skills/tasks/SKILL.md), [`test`](../modules/skills/test/SKILL.md), [`tripartite-council`](../modules/skills/tripartite-council/SKILL.md)
+<!-- END:AUTOGEN:SKILLS -->
+
+<!-- BEGIN:AUTOGEN:HOOKS -->
+**Hooks (`17` `.py` + `1` `.sh` = `18` files):** `agy_core.py`, `agy_smart.py`, `cmd_token_guard.py`, `coord_guard.py`, `directives_check.py`, `memory_stop_sync.py`, `polkit_guard.py`, `prove_it.py`, `route_model.py`, `sandbox_agent.py`, `stream_cap.py`, `task_state_sync.py`, `tdd_gate.py`, `time_awareness.py`, `token_guard.py`, `update_memory.py`, `vault_guard.py`; shell: `session_start.sh`
+<!-- END:AUTOGEN:HOOKS -->
+
+<!-- BEGIN:AUTOGEN:INTEGRATIONS -->
+**Integrations (`6` `.py` modules, `2` templates, `5` `systemd --user` timers):**
+- Python modules: `atlas_drive_sync.py`, `audit_baseline.py`, `decision_engine.py`, `harness_scout.py`, `memory_dream.py`, `ntfy_notify.py`
+- Config templates: `decision-engine.toml.tmpl`, `ntfy.toml.tmpl`
+- Systemd timers: `agy-audit-baseline.timer`, `agy-dream.timer`, `agy-drift-check.timer`, `agy-harness-scout.timer`, `atlas-drive-sync.timer`
+<!-- END:AUTOGEN:INTEGRATIONS -->
 
 ---
 

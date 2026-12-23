@@ -6,7 +6,7 @@
 
 Portable, secret-free, 100% Python-stdlib + POSIX/bash bootstrapper and guardrail harness for **Antigravity CLI** and **OpenCode** on Linux.
 
-`agy-kit` separates a shareable **Core Engine** (lifecycle hooks, SQLite WAL cross-session edit locks, token/stream caps, Polkit privilege rewrites, `bubblewrap` sandboxing, 15 workflow skills, and a progressive `L0 -> L3` knowledge vault) from a user's **Personal Profile** (local XDG directories, private network endpoints, and `0600` runtime credential files) — and pairs cleanly with the companion **Automatic R&D & Evaluation Stack** (`agy-eval` on UK AISI `inspect_ai`, stdlib `paper_radar`, and federated academic retrieval in `research-rs`).
+`agy-kit` separates a shareable **Core Engine** (lifecycle hooks, SQLite WAL cross-session edit locks, token/stream caps, Polkit privilege rewrites, `bubblewrap` sandboxing, modular workflow skills, and a progressive `L0 -> L3` knowledge vault) from a user's **Personal Profile** (local XDG directories, private network endpoints, and `0600` runtime credential files) — and pairs cleanly with the companion **Automatic R&D & Evaluation Stack** (`agy-eval` on UK AISI `inspect_ai`, stdlib `paper_radar`, and federated academic retrieval in `research-rs`).
 
 > **New here or evaluating the engineering?** Start with **[docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md)** — a 1-page architecture brief, real benchmark summary, 5-minute live demo, and skeptical CS-major FAQ.
 
@@ -21,9 +21,9 @@ flowchart TB
     subgraph Core["Core Engine (agy-kit Repository — Zero PII / Zero Secrets)"]
         CLI["bootstrap.sh + agy_kit (Python 3.11+ stdlib)"]
         Hooks["Deterministic Hook Harness (PreToolUse / PostToolUse / Stop)"]
-        Skills["15 Workflow Skills (/hq, /audit, /build, /test, /review, /ship, /spec, /security-and-hardening)"]
+        Skills["Workflow Skills (/hq, /audit, /build, /test, /review, /ship, /spec, /security-and-hardening)"]
         AtlasTmpl["Progressive Atlas Starter (L0 -> L1 -> L2 -> L3 + atlas-lint)"]
-        Units["Optional Integrations (5 systemd --user timers, decision_engine, harness_scout, ntfy)"]
+        Units["Optional Integrations (systemd --user timers, decision_engine, harness_scout, ntfy)"]
     end
 
     subgraph Personal["Personal Profile (Local XDG Environment — Untracked)"]
@@ -110,11 +110,22 @@ cp agy-kit.example.toml agy-kit.toml
 | **SQLite WAL Cross-Session Coordinator** (`coord_guard`, `15s` CAS leases) | — | Yes | Yes | Yes |
 | **TDD & Mutation Verification** (`tdd_gate`, `prove-it --verify`) | — | Yes | Yes | Yes |
 | **Privilege & Repo Sandboxing** (`polkit_guard`, `sandbox-agent` via `bwrap --unshare-net`, `vault_guard`) | — | Yes | Yes | Yes |
-| **Core Skills Pack** (15 skills + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
+| **Core Skills Pack** (all `modules/skills/` workflows + `proof-ladder` & `frontend-ux` standards) | — | Yes | Yes | Yes |
 | **Progressive Atlas Vault Starter** (`L0 -> L3` + strict `atlas-lint` + optional `--rust-src`) | — | — | Yes | Yes |
 | **Local-First Semantic Triage** (`decision_engine` / `agy-decide` + `decision-engine.toml`) | — | — | Yes | Yes |
 | **Background `systemd --user` Timers** (`agy-drift-check`, `agy-audit-baseline`, `agy-dream`, `atlas-drive-sync`, `agy-harness-scout`) | — | — | — | Yes |
 | **Secret-File-Gated Mobile Alerts** (`agy-notify` + `ntfy.toml`) | — | — | — | Yes |
+
+<!-- BEGIN:AUTOGEN:PROFILES -->
+Live profile definitions (`4` profiles verified against `agy-kit.example.toml` and `agy_kit/config.py`):
+
+| Profile | Extends | Added Modules | Live Module Counts |
+| :--- | :--- | :--- | :--- |
+| `minimal` | — | `directives`, `minimal_hooks` | — |
+| `core` | `minimal` | `full_hooks`, `skills`, `ref_standards` | 17 `.py` + 1 `.sh`, 15 skills |
+| `research` | `core` | `atlas_starter`, `decision_engine` | — |
+| `full` | `research` | `systemd_units`, `ntfy_hook` | 5 timer/service pairs |
+<!-- END:AUTOGEN:PROFILES -->
 
 ---
 
@@ -156,7 +167,7 @@ All three public repositories ship under Apache-2.0 with `SECURITY.md`, weekly g
 
 | Repository | Role & Stack | Tests & Coverage | Remote CI |
 | :--- | :--- | :--- | :--- |
-| **[`Acidburn0x90/agy-kit`](https://github.com/Acidburn0x90/agy-kit)** | Bare-Linux harness, hooks, `bwrap` sandbox, 15 skills, atomic installer | **`53/53`** unittest (`-W error::ResourceWarning`), `prove-it PROVEN` | CI **`22s`** · Release **`46s`** |
+| **[`Acidburn0x90/agy-kit`](https://github.com/Acidburn0x90/agy-kit)** | Bare-Linux harness, hooks, `bwrap` sandbox, modular skills, atomic installer | **`53/53`** v2.2 tag (live count below), `prove-it PROVEN` | CI **`22s`** · Release **`46s`** |
 | **[`Acidburn0x90/agy-eval`](https://github.com/Acidburn0x90/agy-eval)** | Agent evaluation & blind-judge suite on UK AISI `inspect_ai 0.3.298` | **`95/95`** pytest (`80.06%` CI cov vs `75%` floor) + `24/24` hook reg | CI **`38s`** (`0` warn) |
 | **[`Acidburn0x90/homelab-rs`](https://github.com/Acidburn0x90/homelab-rs)** | 5-crate Rust workspace (`atlas-rs`, `homelab-core`, `ldr-router-rs`, `research-rs`, `vault-ctl`) | **`163/163`** workspace tests (`0` clippy warnings, `0` `cargo-deny` warn) | CI **`23s`** warm / **`30s`** cold |
 
@@ -172,16 +183,61 @@ Measured local & pipeline speedups (Before → After):
 
 ---
 
+## Live Repository Truth & Pinned CI Toolchain
+
+Auto-generated from disk and enforced in CI via `PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/sync_docs.py --check`.
+
+<!-- BEGIN:AUTOGEN:METRICS -->
+| Metric | Count | Details |
+| :--- | ---: | :--- |
+| **Workflow Skills** | **`15`** | `modules/skills/*/SKILL.md` |
+| **Hook Modules** | **`17`** `.py` | `18` total files in `modules/hooks/` + `1` POSIX shell (`session_start.sh`) |
+| **Integrations** | **`6`** `.py` | `2` `.toml.tmpl` templates + `5` `systemd --user` timer/service pairs (`18` files) |
+| **Profiles** | **`4`** | `minimal`, `core`, `research`, `full` |
+| **Unit Tests** | **`59`** | Discovered across `7` `tests/test_*.py` files via `unittest` |
+<!-- END:AUTOGEN:METRICS -->
+
+### Pinned CI Toolchain (`.github/workflows/ci.yml`)
+
+<!-- BEGIN:AUTOGEN:CI_TOOLCHAIN -->
+| Component | Pinned Value | Source |
+| :--- | :--- | :--- |
+| **Runner** | `ubuntu-24.04` | `.github/workflows/ci.yml` |
+| **Python Matrix** | `3.12`, `3.13` | `.github/workflows/ci.yml` |
+| **`actionlint`** | `1.7.12` | SHA-256 verified release binary |
+| **`ruff`** | `0.17.8` | `uvx ruff==0.17.8 check --config ruff.toml .` |
+| **`pyyaml`** | `6.0.5` | Exact-pinned via `uv pip install` |
+| **SHA-Pinned Actions** | `actions/checkout` (`v7.0.1`), `actions/setup-python` (`v7.1.0`), `astral-sh/setup-uv` (`v10.4.2`) | 40-char commit SHA pins |
+<!-- END:AUTOGEN:CI_TOOLCHAIN -->
+
+---
+
 ## Repository Layout
 
 - [bootstrap.sh](bootstrap.sh) & [agy_kit/](agy_kit/) — POSIX entrypoint, XDG TOML loader, package adapters, atomic manifest installer, `--doctor`, `--set-plan`, and `--uninstall`.
-- [agy-kit.example.toml](agy-kit.example.toml) — Parameterized 4-profile configuration template.
+- [agy-kit.example.toml](agy-kit.example.toml) — Parameterized profile configuration template.
 - [SPEC.md](SPEC.md), [docs/SYSTEM-QUICKREF.md](docs/SYSTEM-QUICKREF.md), & [docs/01-literature-review.md](docs/01-literature-review.md) — Formal architecture specification, 1-page skeptic's quickref, and primary-source literature review.
-- [modules/directives/](modules/directives/) & [modules/hooks/](modules/hooks/) — Living-memory templates (`GEMINI.md`, `AGENTS.md`, `hooks.json`) and 18 stdlib hook/guardrail modules.
-- [modules/skills/](modules/skills/) & [docs/ref/](docs/ref/) — 15 portable workflow skills (incl. `/hq` Mission Control with ETA timers, proactive archiving, Optional Further Savings, unanswered-question tracking, and `/security-and-hardening`) plus `proof-ladder` and `frontend-ux` engineering standards.
+- [modules/directives/](modules/directives/) & [modules/hooks/](modules/hooks/) — Living-memory templates (`GEMINI.md`, `AGENTS.md`, `hooks.json`) and stdlib hook/guardrail modules.
+- [modules/skills/](modules/skills/) & [docs/ref/](docs/ref/) — Portable workflow skills (incl. `/hq` Mission Control with ETA timers, proactive archiving, Optional Further Savings, unanswered-question tracking, and `/security-and-hardening`) plus `proof-ladder` and `frontend-ux` engineering standards.
 - [modules/atlas-starter/](modules/atlas-starter/) — Progressive `L0 -> L3` Atlas vault starter and pure-stdlib `atlas-lint` verifier.
-- [modules/integrations/](modules/integrations/) — 5 parameterized `systemd --user` timers, local-first `decision_engine`, `harness_scout`, `audit_baseline`, `memory_dream`, `atlas_drive_sync`, and `ntfy_notify`.
-- [tests/](tests/) — Zero-PII/secret scanner, `harness_scout` unit tests, and isolated `$HOME` end-to-end bootstrap lifecycle suite.
+- [modules/integrations/](modules/integrations/) — Parameterized `systemd --user` timers, local-first `decision_engine`, `harness_scout`, `audit_baseline`, `memory_dream`, `atlas_drive_sync`, and `ntfy_notify`.
+- [scripts/sync_docs.py](scripts/sync_docs.py) — Stdlib-only repo-truth documentation generator and CI drift check.
+- [tests/](tests/) — Zero-PII/secret scanner, workflow/doc-sync gates, `harness_scout` unit tests, and isolated `$HOME` end-to-end bootstrap lifecycle suite.
+
+<!-- BEGIN:AUTOGEN:SKILLS -->
+**Skills (`15`):** [`audit`](modules/skills/audit/SKILL.md), [`build`](modules/skills/build/SKILL.md), [`frontend-ux`](modules/skills/frontend-ux/SKILL.md), [`hq`](modules/skills/hq/SKILL.md), [`playbook`](modules/skills/playbook/SKILL.md), [`proof-ladder`](modules/skills/proof-ladder/SKILL.md), [`remember`](modules/skills/remember/SKILL.md), [`review`](modules/skills/review/SKILL.md), [`security-and-hardening`](modules/skills/security-and-hardening/SKILL.md), [`ship`](modules/skills/ship/SKILL.md), [`socratic-tutor`](modules/skills/socratic-tutor/SKILL.md), [`spec`](modules/skills/spec/SKILL.md), [`tasks`](modules/skills/tasks/SKILL.md), [`test`](modules/skills/test/SKILL.md), [`tripartite-council`](modules/skills/tripartite-council/SKILL.md)
+<!-- END:AUTOGEN:SKILLS -->
+
+<!-- BEGIN:AUTOGEN:HOOKS -->
+**Hooks (`17` `.py` + `1` `.sh` = `18` files):** `agy_core.py`, `agy_smart.py`, `cmd_token_guard.py`, `coord_guard.py`, `directives_check.py`, `memory_stop_sync.py`, `polkit_guard.py`, `prove_it.py`, `route_model.py`, `sandbox_agent.py`, `stream_cap.py`, `task_state_sync.py`, `tdd_gate.py`, `time_awareness.py`, `token_guard.py`, `update_memory.py`, `vault_guard.py`; shell: `session_start.sh`
+<!-- END:AUTOGEN:HOOKS -->
+
+<!-- BEGIN:AUTOGEN:INTEGRATIONS -->
+**Integrations (`6` `.py` modules, `2` templates, `5` `systemd --user` timers):**
+- Python modules: `atlas_drive_sync.py`, `audit_baseline.py`, `decision_engine.py`, `harness_scout.py`, `memory_dream.py`, `ntfy_notify.py`
+- Config templates: `decision-engine.toml.tmpl`, `ntfy.toml.tmpl`
+- Systemd timers: `agy-audit-baseline.timer`, `agy-dream.timer`, `agy-drift-check.timer`, `agy-harness-scout.timer`, `atlas-drive-sync.timer`
+<!-- END:AUTOGEN:INTEGRATIONS -->
 
 ---
 
