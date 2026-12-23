@@ -132,6 +132,30 @@ class TestGitHubWorkflows(unittest.TestCase):
         self.assertEqual(len(publish_steps), 1)
         self.assertIn("refs/tags/v", str(publish_steps[0].get("if", "")))
 
+    def test_ci_workflow_concurrency_and_pinned_actionlint(self) -> None:
+        wf_path = WORKFLOWS_DIR / "ci.yml"
+        doc = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+
+        concurrency = doc.get("concurrency")
+        self.assertIsInstance(concurrency, dict, "ci.yml must define concurrency mapping")
+        self.assertEqual(
+            concurrency.get("group"),
+            "${{ github.workflow }}-${{ github.ref }}",
+        )
+        self.assertIs(concurrency.get("cancel-in-progress"), True)
+
+        steps = doc["jobs"]["test"]["steps"]
+        actionlint_steps = [
+            step for step in steps if "actionlint" in str(step.get("name", "")).lower()
+        ]
+        self.assertEqual(len(actionlint_steps), 1, "ci.yml must define an actionlint step")
+        al_step = actionlint_steps[0]
+        self.assertNotIn("uses", al_step, "actionlint step must not depend on mutable third-party action")
+        al_run = str(al_step.get("run", ""))
+        self.assertIn("https://github.com/rhysd/actionlint/releases/download/v", al_run)
+        self.assertIn("sha256sum -c", al_run)
+        self.assertIn("actionlint", al_run)
+
     def test_readme_has_ci_status_badge(self) -> None:
         from tests.test_no_pii_or_secrets import scan_text_for_pii_and_secrets
 
