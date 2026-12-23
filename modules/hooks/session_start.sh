@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SessionStart hook: inject living project task digest and health warnings.
-set -uo pipefail
+set -euo pipefail
 
 export PYTHONDONTWRITEBYTECODE=1
 
@@ -23,6 +23,7 @@ MEM_SCRIPT="${SCRIPT_DIR}/update_memory.py"
 DRIFT_SCRIPT="${SCRIPT_DIR}/directives_check.py"
 
 TMPDIR_SESSION="$(mktemp -d)"
+chmod 0700 "$TMPDIR_SESSION"
 trap 'rm -rf "$TMPDIR_SESSION"' EXIT
 
 run_check() {
@@ -45,15 +46,19 @@ if [ -f "$DRIFT_SCRIPT" ]; then
   PIDS+=($!)
 fi
 
-for pid in "${PIDS[@]}"; do
-  wait "$pid" || true
-done
+if [ "${#PIDS[@]}" -gt 0 ]; then
+  for pid in "${PIDS[@]}"; do
+    wait "$pid" || true
+  done
+fi
 
 LINES=()
 for f in "$TMPDIR_SESSION"/*; do
   [ -f "$f" ] || continue
   content="$(cat "$f")"
-  [ -n "$content" ] && LINES+=("$content")
+  if [ -n "$content" ]; then
+    LINES+=("$content")
+  fi
 done
 
 if [ "${#LINES[@]}" -gt 0 ] && command -v jq >/dev/null 2>&1; then

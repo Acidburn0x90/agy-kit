@@ -125,10 +125,11 @@ class _SpillWriter:
         if self._fh is not None or self._failed:
             return
         try:
-            if self._dir.exists() and self._dir.is_symlink():
+            self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            dir_st = os.lstat(self._dir)
+            if not stat.S_ISDIR(dir_st.st_mode) or dir_st.st_uid != os.geteuid():
                 self._failed = True
                 return
-            self._dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
                 os.chmod(self._dir, 0o700)
             except OSError:

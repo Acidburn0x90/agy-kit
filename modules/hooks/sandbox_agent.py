@@ -42,7 +42,8 @@ def scan_repo_context(repo_dir: Path) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
     root = repo_dir.resolve()
     for name in sorted(STDLIB_SHADOW_NAMES):
-        if (root / name).exists():
+        shadow_path = root / name
+        if shadow_path.exists() or shadow_path.is_symlink():
             findings.append(
                 {
                     "severity": "high",
@@ -53,6 +54,22 @@ def scan_repo_context(repo_dir: Path) -> list[dict[str, str]]:
             )
     for rel in CONTEXT_REL_PATHS:
         path = root / rel
+        if path.is_symlink():
+            try:
+                resolved = path.resolve(strict=False)
+                escapes = not resolved.is_relative_to(root)
+            except OSError:
+                escapes = True
+            if escapes:
+                findings.append(
+                    {
+                        "severity": "high",
+                        "kind": "symlink_escape",
+                        "file": rel,
+                        "detail": f"Context file {rel} symlinks outside repository root",
+                    }
+                )
+                continue
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -71,6 +88,7 @@ def build_bwrap_cmd(repo_dir: Path, cmd: list[str], *, allow_net: bool = False) 
     argv = [
         bwrap,
         "--die-with-parent",
+        "--new-session",
         "--unshare-ipc",
         "--unshare-pid",
         "--unshare-uts",

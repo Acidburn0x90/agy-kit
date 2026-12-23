@@ -62,12 +62,17 @@ jobs:
 
       - name: Resolve Rust workspace repository
         id: rust_cfg
+        shell: bash
         env:
           INPUT_REPO: ${{ inputs.rust_workspace_repo }}
           VAR_REPO: ${{ vars.RUST_WORKSPACE_REPO }}
           INPUT_REF: ${{ inputs.rust_workspace_ref }}
         run: |
-          repo="${INPUT_REPO:-$VAR_REPO}"
+          set -euo pipefail
+          repo="${INPUT_REPO:-}"
+          if [ -z "$repo" ]; then
+            repo="${VAR_REPO:-}"
+          fi
           ref="${INPUT_REF:-main}"
           echo "repo=${repo}" >> "$GITHUB_OUTPUT"
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
@@ -82,13 +87,16 @@ jobs:
 
       - name: Install Rust toolchain & zstd
         if: steps.rust_cfg.outputs.repo != ''
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends zstd
           rustup target add "${{ matrix.target }}"
 
       - name: Build stripped release binaries
         if: steps.rust_cfg.outputs.repo != ''
+        shell: bash
         env:
           CARGO_PROFILE_RELEASE_LTO: "true"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
@@ -96,6 +104,7 @@ jobs:
           CARGO_PROFILE_RELEASE_PANIC: "abort"
           CARGO_PROFILE_RELEASE_OPT_LEVEL: "s"
         run: |
+          set -euo pipefail
           cargo build --release --locked \
             --manifest-path rust-workspace/Cargo.toml \
             --target "${{ matrix.target }}" \
@@ -103,7 +112,9 @@ jobs:
 
       - name: Package deterministic .tar.zst archive
         if: steps.rust_cfg.outputs.repo != ''
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p dist
           python3 -B scripts/package_rust_release.py \
             --bin-dir "rust-workspace/target/${{ matrix.target }}/release" \
@@ -137,7 +148,9 @@ jobs:
           merge-multiple: true
 
       - name: Package agy-kit source archive & consolidated SHA256SUMS
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p dist
           git archive --format=tar.gz --prefix="agy-kit-${GITHUB_REF_NAME}/" HEAD \
             -o "dist/agy-kit-${GITHUB_REF_NAME}.tar.gz"
@@ -151,7 +164,9 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign release artifacts with Cosign keyless OIDC
+        shell: bash
         run: |
+          set -euo pipefail
           for artifact in dist/SHA256SUMS dist/agy-kit-*.tar.zst dist/agy-kit-*.tar.gz; do
             [ -f "$artifact" ] || continue
             cosign sign-blob --yes \
@@ -162,10 +177,12 @@ jobs:
           done
 
       - name: Optional Minisign detached signatures
+        shell: bash
         env:
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
+          set -euo pipefail
           if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
             echo "MINISIGN_SECRET_KEY not configured; skipping optional Minisign signatures."
             exit 0

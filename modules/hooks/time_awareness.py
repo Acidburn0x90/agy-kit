@@ -371,6 +371,13 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
                 if attempt == 4:
                     raise
                 time.sleep(0.05 * (attempt + 1))
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists() and not p.is_symlink():
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
     return conn
 
 

@@ -69,6 +69,13 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous=NORMAL;")
     if is_new:
         conn.execute("PRAGMA journal_mode=WAL;")
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists() and not p.is_symlink():
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS reads (

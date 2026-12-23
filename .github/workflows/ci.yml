@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          uvx ruff check --no-cache --config ruff.toml .
+          uvx ruff==0.17.8 check --no-cache --config ruff.toml .
 
   test:
     name: Zero-PII, Skill-Drift & Lifecycle Gate (Python ${{ matrix.python-version }})

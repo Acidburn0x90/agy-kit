@@ -233,8 +233,8 @@ class TestGitHubWorkflows(unittest.TestCase):
         self.assertIn("shellcheck", wf_text)
         self.assertIn("*.sh", wf_text)
 
-        # ruff check with E,F,W,B,S + repository ruff.toml
-        self.assertIn("ruff check", wf_text)
+        # ruff check exact-pinned with E,F,W,B,S + repository ruff.toml
+        self.assertIn("uvx ruff==0.17.8 check", wf_text)
         self.assertIn("--config ruff.toml", wf_text)
         ruff_cfg = REPO_ROOT / "ruff.toml"
         self.assertTrue(ruff_cfg.is_file(), "Expected ruff.toml at repo root")
@@ -265,6 +265,50 @@ class TestGitHubWorkflows(unittest.TestCase):
             "(https://github.com/Acidburn0x90/agy-kit/actions/workflows/ci.yml)",
             readme_text,
         )
+
+    def test_dependabot_config_and_security_policy(self) -> None:
+        from tests.test_no_pii_or_secrets import scan_text_for_pii_and_secrets
+
+        dep_path = REPO_ROOT / ".github" / "dependabot.yml"
+        self.assertTrue(dep_path.is_file(), "Missing .github/dependabot.yml")
+        dep_text = dep_path.read_text(encoding="utf-8")
+        self.assertEqual(scan_text_for_pii_and_secrets(dep_text, rel_path=".github/dependabot.yml"), [])
+        dep_doc = yaml.safe_load(dep_text)
+        self.assertIsInstance(dep_doc, dict)
+        self.assertEqual(dep_doc.get("version"), 2)
+        updates = dep_doc.get("updates")
+        self.assertIsInstance(updates, list)
+        gh_updates = [u for u in updates if isinstance(u, dict) and u.get("package-ecosystem") == "github-actions"]
+        self.assertEqual(len(gh_updates), 1, "Expected weekly github-actions update rule in dependabot.yml")
+        self.assertEqual(gh_updates[0].get("directory"), "/")
+        self.assertEqual(gh_updates[0].get("schedule", {}).get("interval"), "weekly")
+
+        sec_path = REPO_ROOT / "SECURITY.md"
+        self.assertTrue(sec_path.is_file(), "Missing SECURITY.md")
+        sec_text = sec_path.read_text(encoding="utf-8")
+        self.assertEqual(scan_text_for_pii_and_secrets(sec_text, rel_path="SECURITY.md"), [])
+        self.assertIn("Supported Versions", sec_text)
+        self.assertIn("GitHub Security Advisories", sec_text)
+        self.assertIn("Acidburn0x90", sec_text)
+
+    def test_release_workflow_shell_strict_mode(self) -> None:
+        wf_path = WORKFLOWS_DIR / "release.yml"
+        doc = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        for job_id, job in doc["jobs"].items():
+            for idx, step in enumerate(job.get("steps", [])):
+                run_cmd = step.get("run")
+                if not isinstance(run_cmd, str) or "\n" not in run_cmd.strip():
+                    continue
+                self.assertEqual(
+                    step.get("shell"),
+                    "bash",
+                    f"release.yml: job '{job_id}' step[{idx}] ({step.get('name', '?')}) must set shell: bash",
+                )
+                self.assertIn(
+                    "set -euo pipefail",
+                    run_cmd,
+                    f"release.yml: job '{job_id}' step[{idx}] ({step.get('name', '?')}) must enable set -euo pipefail",
+                )
 
 
 if __name__ == "__main__":

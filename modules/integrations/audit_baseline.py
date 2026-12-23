@@ -82,9 +82,16 @@ def run_baseline(*, write_baseline: bool = False) -> dict[str, object]:
         state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         os.chmod(state_dir, 0o700)
         hist = state_dir / "audit_history.jsonl"
-        with hist.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(report) + "\n")
-        os.chmod(hist, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(hist), flags, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fd = -1
+                fh.write(json.dumps(report) + "\n")
+        finally:
+            if fd >= 0:
+                os.close(fd)
 
     return report
 

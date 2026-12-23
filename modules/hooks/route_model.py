@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -315,9 +316,10 @@ def _atomic_write_json(path: Path, data: dict[str, Any], *, mode: int = 0o600) -
     if agy_core is not None and hasattr(agy_core, "atomic_write_bytes"):
         agy_core.atomic_write_bytes(path, raw, mode=mode)
         return
-    tmp = path.with_suffix(path.suffix + f".tmp.{os.getpid()}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
     try:
-        with open(tmp, "wb") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
             fh.flush()
             os.fsync(fh.fileno())

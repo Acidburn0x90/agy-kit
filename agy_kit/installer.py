@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -132,17 +133,26 @@ def atomic_write_bytes(dest: Path, data: bytes, mode: int = 0o644) -> None:
 
 
 def atomic_symlink(target: Path, link_path: Path) -> None:
-    tmp_link = link_path.parent / f".{link_path.name}.{os.getpid()}.tmplnk"
+    tmp_link: Path | None = None
     try:
-        tmp_link.unlink(missing_ok=True)
-        os.symlink(str(target), str(tmp_link))
+        for _ in range(16):
+            candidate = link_path.parent / f".{link_path.name}.{secrets.token_hex(6)}.tmplnk"
+            try:
+                os.symlink(str(target), str(candidate))
+                tmp_link = candidate
+                break
+            except FileExistsError:
+                continue
+        if tmp_link is None:
+            raise RuntimeError(f"Failed to allocate unique temporary symlink for {link_path}")
         os.replace(str(tmp_link), str(link_path))
-    except BaseException:
-        try:
-            tmp_link.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+        tmp_link = None
+    finally:
+        if tmp_link is not None:
+            try:
+                tmp_link.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def render_template_bytes(src: Path, tvars: dict[str, str]) -> bytes:
@@ -182,6 +192,7 @@ def render_bin_shim_bytes(target_script: Path) -> bytes:
     quoted = str(target_script).replace("'", "'\"'\"'")
     shim = (
         "#!/usr/bin/env sh\n"
+        "set -eu\n"
         "export PYTHONDONTWRITEBYTECODE=1\n"
         f"exec '{quoted}' \"$@\"\n"
     )
