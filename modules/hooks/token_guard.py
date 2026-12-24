@@ -143,7 +143,7 @@ def _check_one_path(p: Path, args: dict) -> dict | None:
 
 def handle_payload(data: dict) -> dict:
     if not isinstance(data, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by token_guard: malformed hook payload."}
     tool_call = data.get("toolCall")
     if not isinstance(tool_call, dict):
         return {"decision": "allow"}
@@ -164,9 +164,13 @@ def handle_payload(data: dict) -> dict:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print(json.dumps({"decision": "deny", "reason": "Blocked by token_guard: empty JSON payload."}))
+            return 0
+        payload = json.loads(raw)
     except Exception:
-        print(json.dumps({"decision": "allow"}))
+        print(json.dumps({"decision": "deny", "reason": "Blocked by token_guard: malformed JSON payload."}))
         return 0
     print(json.dumps(handle_payload(payload)))
     return 0

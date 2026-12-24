@@ -23,7 +23,9 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import sys
+import tempfile
 import time
 from typing import Any
 
@@ -32,7 +34,13 @@ sys.dont_write_bytecode = True
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
-from agy_core import xdg_state_home  # type: ignore
+from agy_core import (  # type: ignore
+    UNPARSEABLE_INLINE_WRITE,
+    find_shell_write_targets,
+    split_shell_segments,
+    strip_cmd_wrappers,
+    xdg_state_home,
+)
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 MAX_HASH_BYTES = 10 * 1024 * 1024
@@ -50,11 +58,12 @@ MAX_PREINVOCATION_FINDING_CHARS = 140
 
 READ_TOOLS = frozenset({"read_file", "view_file"})
 WRITE_TOOLS = frozenset({"edit_file", "write_file", "replace_file_content", "write_to_file"})
-PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path")
+PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path", "path")
 
 
 def _sanitize(val: Any) -> str:
-    return _CTRL_RE.sub("?", str(val))
+    s = _CTRL_RE.sub("?", str(val))
+    return s.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _resolve_db_path(explicit: str | Path | None = None) -> Path:
@@ -66,102 +75,205 @@ def _resolve_db_path(explicit: str | Path | None = None) -> Path:
     return xdg_state_home() / "agy-coord" / "coord.db"
 
 
+def _reject_symlink_db_paths(db_path: Path) -> None:
+    if os.path.islink(db_path.parent):
+        raise PermissionError(f"Refusing symlink coordination DB parent: {db_path.parent}")
+    for candidate in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        if os.path.islink(candidate):
+            raise PermissionError(f"Refusing symlink coordination DB path: {candidate}")
+
+
 def _open_db(db_path: Path) -> sqlite3.Connection:
+    _reject_symlink_db_paths(db_path)
     db_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    _reject_symlink_db_paths(db_path)
     try:
         os.chmod(db_path.parent, 0o700)
     except OSError:
         pass
     is_new = not db_path.exists()
     conn = sqlite3.connect(str(db_path), timeout=2.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout=1000;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    if is_new:
-        conn.execute("PRAGMA journal_mode=WAL;")
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(f"{db_path}{suffix}")
-        if p.exists() and not p.is_symlink():
-            try:
-                os.chmod(p, 0o600)
-            except OSError:
-                pass
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS reads (
-            conv_id TEXT NOT NULL,
-            path TEXT NOT NULL,
-            sha256 TEXT,
-            updated_ts REAL NOT NULL,
-            PRIMARY KEY (conv_id, path)
-        );
-        CREATE TABLE IF NOT EXISTS leases (
-            path TEXT PRIMARY KEY,
-            conv_id TEXT NOT NULL,
-            expires_ts REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS mutations (
-            seq INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts REAL NOT NULL,
-            conv_id TEXT NOT NULL,
-            tool TEXT NOT NULL,
-            path TEXT NOT NULL,
-            sha256_after TEXT
-        );
-        CREATE TABLE IF NOT EXISTS cursors (
-            conv_id TEXT PRIMARY KEY,
-            last_seq INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS findings (
-            seq INTEGER PRIMARY KEY AUTOINCREMENT,
-            ts REAL NOT NULL,
-            expires_ts REAL NOT NULL,
-            conv_id TEXT NOT NULL,
-            topic TEXT NOT NULL DEFAULT 'general',
-            summary TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_findings_expires_seq ON findings(expires_ts, seq DESC);
-        CREATE TABLE IF NOT EXISTS finding_cursors (
-            conv_id TEXT PRIMARY KEY,
-            last_seq INTEGER NOT NULL,
-            updated_ts REAL NOT NULL
-        );
-        """
-    )
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(f"{db_path}{suffix}")
-        if p.exists() and not p.is_symlink():
-            try:
-                os.chmod(p, 0o600)
-            except OSError:
-                pass
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=1000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        if is_new:
+            conn.execute("PRAGMA journal_mode=WAL;")
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{db_path}{suffix}")
+            if os.path.islink(p):
+                raise PermissionError(f"Refusing symlink coordination DB path: {p}")
+            if p.exists():
+                try:
+                    os.chmod(p, 0o600)
+                except OSError:
+                    pass
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS reads (
+                conv_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                sha256 TEXT,
+                updated_ts REAL NOT NULL,
+                PRIMARY KEY (conv_id, path)
+            );
+            CREATE TABLE IF NOT EXISTS leases (
+                path TEXT PRIMARY KEY,
+                conv_id TEXT NOT NULL,
+                expires_ts REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS mutations (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL,
+                conv_id TEXT NOT NULL,
+                tool TEXT NOT NULL,
+                path TEXT NOT NULL,
+                sha256_after TEXT
+            );
+            CREATE TABLE IF NOT EXISTS cursors (
+                conv_id TEXT PRIMARY KEY,
+                last_seq INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS findings (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL,
+                expires_ts REAL NOT NULL,
+                conv_id TEXT NOT NULL,
+                topic TEXT NOT NULL DEFAULT 'general',
+                summary TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_findings_expires_seq ON findings(expires_ts, seq DESC);
+            CREATE TABLE IF NOT EXISTS finding_cursors (
+                conv_id TEXT PRIMARY KEY,
+                last_seq INTEGER NOT NULL,
+                updated_ts REAL NOT NULL
+            );
+            """
+        )
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{db_path}{suffix}")
+            if os.path.islink(p):
+                raise PermissionError(f"Refusing symlink coordination DB path: {p}")
+            if p.exists():
+                try:
+                    os.chmod(p, 0o600)
+                except OSError:
+                    pass
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def _file_sha256(path: Path) -> str | None:
-    if not path.is_file():
-        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        st = path.stat()
-        if st.st_size > MAX_HASH_BYTES:
-            return f"size:{st.st_size}:mtime:{st.st_mtime_ns}"
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        fd = os.open(path, flags)
     except OSError:
         return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        if st.st_size > MAX_HASH_BYTES:
+            return f"size:{st.st_size}:mtime:{st.st_mtime_ns}"
+        h = hashlib.sha256()
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_HASH_BYTES:
+                return f"size:{max(st.st_size, total)}:mtime:{st.st_mtime_ns}"
+            h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
-def _extract_target_path(args: dict, cwd: str | None) -> Path | None:
+def _resolve_session_id(payload: dict[str, Any], *, ephemeral_if_missing: bool = True) -> str:
+    for key in ("conversationId", "sessionId", "session_id"):
+        raw = payload.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    for env_key in ("AGY_CONVERSATION_ID", "CONVERSATION_ID"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            return env_val
+    if ephemeral_if_missing:
+        tc_id = payload.get("toolCallId")
+        if not (isinstance(tc_id, str) and tc_id.strip()):
+            tc = payload.get("toolCall")
+            if isinstance(tc, dict):
+                tc_id = tc.get("toolCallId") or tc.get("id")
+        if isinstance(tc_id, str) and tc_id.strip():
+            return f"ephemeral-tc-{tc_id.strip()[:64]}"
+        return f"ephemeral-ppid-{os.getppid()}"
+    return "unknown"
+
+
+def _expand_unrealpath(raw: str, cwd: str | None) -> str:
+    p = os.path.expanduser(raw.strip())
+    if cwd and not os.path.isabs(p):
+        p = os.path.join(os.path.expanduser(cwd), p)
+    return os.path.abspath(p)
+
+
+def _extract_raw_paths(args: dict[str, Any]) -> tuple[list[str], bool]:
+    out: list[str] = []
+    invalid = False
     for k in PATH_KEYS:
-        raw = args.get(k)
-        if isinstance(raw, str) and raw.strip() and "\x00" not in raw:
-            p = os.path.expanduser(raw.strip())
-            if cwd and not os.path.isabs(p):
-                p = os.path.join(os.path.expanduser(cwd), p)
-            try:
-                return Path(os.path.realpath(p))
-            except OSError:
-                return None
-    return None
+        if k not in args or args[k] is None:
+            continue
+        raw = args[k]
+        if not isinstance(raw, str) or "\x00" in raw:
+            invalid = True
+            continue
+        s = raw.strip()
+        if s and s not in out:
+            out.append(s)
+    return out, invalid
+
+
+def _extract_shell_targets(args: dict[str, Any], cwd: str | None) -> tuple[list[str], set[str], bool]:
+    cmds: list[str] = []
+    for k in ("CommandLine", "command", "cmd"):
+        if k not in args or args[k] is None:
+            continue
+        val = args[k]
+        if not isinstance(val, str) or "\x00" in val:
+            return [], set(), True
+        if val.strip():
+            cmds.append(val)
+    eff_cwd = os.path.expanduser(cwd) if cwd else ""
+    targets: list[str] = []
+    rm_ln_only: set[str] = set()
+    other_paths: set[str] = set()
+    for cmd in cmds:
+        for t in find_shell_write_targets(cmd, cwd=eff_cwd):
+            if t and "\x00" not in t and t not in targets:
+                targets.append(t)
+        for tokens, _sep, redirects in split_shell_segments(cmd):
+            for r_t in redirects:
+                other_paths.add(_expand_unrealpath(r_t, cwd))
+            words = strip_cmd_wrappers(tokens)
+            if not words:
+                continue
+            bname = os.path.basename(words[0])
+            pos = [a for a in words[1:] if not a.startswith("-")]
+            if bname in ("rm", "unlink", "ln"):
+                for p_arg in pos:
+                    rm_ln_only.add(_expand_unrealpath(p_arg, cwd))
+            else:
+                for p_arg in pos:
+                    other_paths.add(_expand_unrealpath(p_arg, cwd))
+    return targets, (rm_ln_only - other_paths), False
 
 
 def post_finding(
@@ -243,14 +355,21 @@ def query_findings(
 
 
 def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = None) -> dict:
+    if not isinstance(payload, dict):
+        return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: payload must be a JSON object."}
     event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
-    conv_id = str(payload.get("conversationId") or "default").strip()
-    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    is_pre_inv = event == "PreInvocation" or ("invocationNum" in payload and "toolCall" not in payload)
+    is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+    conv_id = _resolve_session_id(payload, ephemeral_if_missing=not is_pre_inv)
+    raw_cwd = payload.get("cwd")
+    if raw_cwd is not None and (not isinstance(raw_cwd, str) or "\x00" in raw_cwd):
+        return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: invalid cwd."} if not is_post else {}
+    cwd = raw_cwd.strip() if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
     now_ts = time.time() if now is None else float(now)
 
     conn = _open_db(_resolve_db_path(db_path))
     try:
-        if event == "PreInvocation" or ("invocationNum" in payload and "toolCall" not in payload):
+        if is_pre_inv:
             cur_row = conn.execute(
                 "SELECT last_seq FROM cursors WHERE conv_id = ?", (conv_id,)
             ).fetchone()
@@ -311,73 +430,151 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
                 sections.append("[coord_guard] Live findings from sibling sessions:\n" + "\n".join(fbullets))
             return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(sections)}}]}
 
-        tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+        raw_tc = payload.get("toolCall")
+        if raw_tc is not None and not isinstance(raw_tc, dict):
+            return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: toolCall must be an object."} if not is_post else {}
+        tool_call = raw_tc if isinstance(raw_tc, dict) else {}
         tool_name = str(tool_call.get("name") or payload.get("toolName") or "").strip()
-        args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
-        target = _extract_target_path(args, cwd)
-        if target is None:
-            return {"decision": "allow"} if event != "PostToolUse" else {}
+        raw_args = tool_call.get("args")
+        if raw_args is not None and not isinstance(raw_args, dict):
+            return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: toolCall.args must be an object."} if not is_post else {}
+        args = raw_args if isinstance(raw_args, dict) else {}
 
-        t_str = str(target)
-        is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+        rm_ln_only: set[str] = set()
+        if tool_name == "run_command":
+            raw_paths, rm_ln_only, invalid = _extract_shell_targets(args, cwd)
+            if invalid:
+                return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: invalid command argument."} if not is_post else {}
+        else:
+            raw_paths, invalid = _extract_raw_paths(args)
+            if invalid:
+                return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: invalid path argument."} if not is_post else {}
 
-        if not is_post and tool_name in WRITE_TOOLS:
-            conn.execute("BEGIN IMMEDIATE;")
-            lease = conn.execute("SELECT conv_id, expires_ts FROM leases WHERE path = ?", (t_str,)).fetchone()
-            if lease and lease["conv_id"] != conv_id and float(lease["expires_ts"]) > now_ts:
-                conn.execute("COMMIT;")
+        if not raw_paths:
+            return {"decision": "allow"} if not is_post else {}
+
+        tmp_root = os.path.realpath(tempfile.gettempdir())
+        art_raw = str(payload.get("artifactDirectoryPath") or "").strip()
+        art_root = os.path.realpath(os.path.expanduser(art_raw)) if art_raw else ""
+
+        def _is_exempt_dir(p_real: str) -> bool:
+            if p_real == tmp_root or p_real.startswith(tmp_root + os.sep):
+                return True
+            if art_root and (p_real == art_root or p_real.startswith(art_root + os.sep)):
+                return True
+            return False
+
+        if tool_name == "run_command" and UNPARSEABLE_INLINE_WRITE in raw_paths:
+            if not is_post and not _is_exempt_dir(os.path.realpath(cwd)):
                 return {
                     "decision": "deny",
-                    "reason": f"COORD_LOCK_CONFLICT: {t_str} is actively locked by session {lease['conv_id'][:8]}.",
+                    "reason": "COORD_UNPARSEABLE_SHELL_WRITE: refusing unparseable shell write.",
                 }
-            if target.is_file():
-                disk_sha = _file_sha256(target)
-                snap = conn.execute(
-                    "SELECT sha256 FROM reads WHERE conv_id = ? AND path = ?", (conv_id, t_str)
-                ).fetchone()
-                if snap is not None and snap["sha256"] and disk_sha and snap["sha256"] != disk_sha:
-                    conn.execute("COMMIT;")
+            raw_paths = [p for p in raw_paths if p != UNPARSEABLE_INLINE_WRITE]
+            if not raw_paths:
+                return {"decision": "allow"} if not is_post else {}
+
+        resolved_targets: list[tuple[str, Path, Path]] = []
+        seen_canon: set[str] = set()
+        for rp in raw_paths:
+            unrealpath = _expand_unrealpath(rp, cwd)
+            if os.path.islink(unrealpath):
+                if tool_name == "run_command" and unrealpath in rm_ln_only:
+                    continue
+                if not is_post and (tool_name in WRITE_TOOLS or tool_name == "run_command"):
                     return {
                         "decision": "deny",
-                        "reason": f"STALE_READ_CONFLICT: {t_str} changed on disk since last read. Re-read before editing.",
+                        "reason": f"COORD_SYMLINK_DENIED: refusing write through symlink '{rp}'.",
                     }
-                if snap is None:
-                    recent_other = conn.execute(
-                        "SELECT conv_id FROM mutations WHERE path = ? AND conv_id != ? AND ts >= ? LIMIT 1",
-                        (t_str, conv_id, now_ts - LOOKBACK_S),
+                continue
+            try:
+                canon = Path(os.path.realpath(unrealpath))
+            except OSError:
+                if not is_post:
+                    return {"decision": "deny", "reason": f"COORD_INVALID_PATH: unable to resolve '{rp}'."}
+                continue
+            if tool_name == "run_command":
+                try:
+                    st_chk = os.lstat(canon)
+                    if not stat.S_ISREG(st_chk.st_mode):
+                        continue
+                except OSError:
+                    pass
+            t_str = str(canon)
+            if t_str not in seen_canon:
+                seen_canon.add(t_str)
+                resolved_targets.append((t_str, Path(unrealpath), canon))
+
+        if not resolved_targets:
+            return {"decision": "allow"} if not is_post else {}
+
+        if not is_post and (tool_name in WRITE_TOOLS or tool_name == "run_command"):
+            conn.execute("BEGIN IMMEDIATE;")
+            for t_str, unreal_p, _target in resolved_targets:
+                lease = conn.execute("SELECT conv_id, expires_ts FROM leases WHERE path = ?", (t_str,)).fetchone()
+                if lease and lease["conv_id"] != conv_id and float(lease["expires_ts"]) > now_ts:
+                    conn.execute("ROLLBACK;")
+                    return {
+                        "decision": "deny",
+                        "reason": f"COORD_LOCK_CONFLICT: {t_str} is actively locked by session {lease['conv_id'][:8]}.",
+                    }
+                disk_sha = _file_sha256(unreal_p)
+                if disk_sha is not None:
+                    snap = conn.execute(
+                        "SELECT sha256 FROM reads WHERE conv_id = ? AND path = ?", (conv_id, t_str)
                     ).fetchone()
-                    if recent_other is not None:
-                        conn.execute("COMMIT;")
+                    if snap is not None and snap["sha256"] and snap["sha256"] != disk_sha:
+                        conn.execute("ROLLBACK;")
                         return {
                             "decision": "deny",
-                            "reason": f"CROSS_SESSION_UNREAD_CONFLICT: {t_str} was recently modified by {recent_other['conv_id'][:8]}. Read it first.",
+                            "reason": f"STALE_READ_CONFLICT: {t_str} changed on disk since last read. Re-read before editing.",
                         }
-            conn.execute(
-                "INSERT OR REPLACE INTO leases(path, conv_id, expires_ts) VALUES (?, ?, ?)",
-                (t_str, conv_id, now_ts + LEASE_TTL_S),
-            )
+                    if snap is None:
+                        recent_other = conn.execute(
+                            "SELECT conv_id FROM mutations WHERE path = ? AND conv_id != ? AND ts >= ? LIMIT 1",
+                            (t_str, conv_id, now_ts - LOOKBACK_S),
+                        ).fetchone()
+                        if recent_other is not None:
+                            conn.execute("ROLLBACK;")
+                            return {
+                                "decision": "deny",
+                                "reason": f"CROSS_SESSION_UNREAD_CONFLICT: {t_str} was recently modified by {recent_other['conv_id'][:8]}. Read it first.",
+                            }
+            for t_str, _unreal_p, _target in resolved_targets:
+                conn.execute(
+                    "INSERT OR REPLACE INTO leases(path, conv_id, expires_ts) VALUES (?, ?, ?)",
+                    (t_str, conv_id, now_ts + LEASE_TTL_S),
+                )
             conn.execute("COMMIT;")
             return {"decision": "allow"}
 
         if is_post and tool_name in READ_TOOLS:
-            sha = _file_sha256(target)
-            conn.execute(
-                "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
-                (conv_id, t_str, sha, now_ts),
-            )
+            for t_str, unreal_p, _target in resolved_targets:
+                sha = _file_sha256(unreal_p)
+                if sha is not None:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
+                        (conv_id, t_str, sha, now_ts),
+                    )
+                else:
+                    conn.execute("DELETE FROM reads WHERE conv_id = ? AND path = ?", (conv_id, t_str))
             return {}
 
-        if is_post and tool_name in WRITE_TOOLS:
-            sha = _file_sha256(target)
-            conn.execute("DELETE FROM leases WHERE path = ? AND conv_id = ?", (t_str, conv_id))
-            conn.execute(
-                "INSERT INTO mutations(ts, conv_id, tool, path, sha256_after) VALUES (?, ?, ?, ?, ?)",
-                (now_ts, conv_id, tool_name, t_str, sha),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
-                (conv_id, t_str, sha, now_ts),
-            )
+        if is_post and (tool_name in WRITE_TOOLS or tool_name == "run_command"):
+            for t_str, unreal_p, _target in resolved_targets:
+                sha = _file_sha256(unreal_p)
+                conn.execute("DELETE FROM leases WHERE path = ? AND conv_id = ?", (t_str, conv_id))
+                conn.execute(
+                    "INSERT INTO mutations(ts, conv_id, tool, path, sha256_after) VALUES (?, ?, ?, ?, ?)",
+                    (now_ts, conv_id, tool_name, t_str, sha),
+                )
+                if sha is not None:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
+                        (conv_id, t_str, sha, now_ts),
+                    )
+                else:
+                    conn.execute("DELETE FROM reads WHERE conv_id = ? AND path = ?", (conv_id, t_str))
             return {}
         return {"decision": "allow"} if not is_post else {}
     finally:
@@ -449,11 +646,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        payload = json.load(sys.stdin)
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print(json.dumps({"decision": "deny", "reason": "COORD_INVALID_JSON: empty stdin payload."}))
+            return 0
+        payload = json.loads(raw)
     except Exception:
-        print("{}")
+        print(json.dumps({"decision": "deny", "reason": "COORD_INVALID_JSON: malformed stdin JSON."}))
         return 0
-    print(json.dumps(handle_hook(payload)))
+
+    if not isinstance(payload, dict):
+        print(json.dumps({"decision": "deny", "reason": "COORD_INVALID_JSON: payload must be a JSON object."}))
+        return 0
+
+    try:
+        out = handle_hook(payload)
+    except Exception as exc:
+        event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
+        is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+        is_pre_inv = event == "PreInvocation" or ("invocationNum" in payload and "toolCall" not in payload)
+        if not is_post and not is_pre_inv:
+            out = {"decision": "deny", "reason": f"COORD_HOOK_ERROR: {exc}"}
+        else:
+            out = {}
+    print(json.dumps(out))
     return 0
 
 

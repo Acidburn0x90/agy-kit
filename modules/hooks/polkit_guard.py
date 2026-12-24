@@ -101,7 +101,7 @@ def inspect_command(cmd: str) -> dict:
 
 def handle_payload(data: dict) -> dict:
     if not isinstance(data, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by polkit_guard: malformed hook payload."}
     tool_call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
     args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
     cmd = args.get("CommandLine")
@@ -112,9 +112,13 @@ def handle_payload(data: dict) -> dict:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print(json.dumps({"decision": "deny", "reason": "Blocked by polkit_guard: empty JSON payload."}))
+            return 0
+        payload = json.loads(raw)
     except Exception:
-        print(json.dumps({"decision": "allow"}))
+        print(json.dumps({"decision": "deny", "reason": "Blocked by polkit_guard: malformed JSON payload."}))
         return 0
     print(json.dumps(handle_payload(payload)))
     return 0

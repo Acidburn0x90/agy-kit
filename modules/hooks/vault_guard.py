@@ -77,7 +77,7 @@ def is_locked_path(raw_candidate: str, cwd: str) -> bool:
 
 def handle_payload(data: dict) -> dict:
     if not isinstance(data, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by vault_guard: malformed hook payload."}
     cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
     tool_call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
     tool_name = str(tool_call.get("name") or data.get("toolName") or "")
@@ -117,9 +117,13 @@ def handle_payload(data: dict) -> dict:
 
 def main() -> int:
     try:
-        payload = json.load(sys.stdin)
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print(json.dumps({"decision": "deny", "reason": "Blocked by vault_guard: empty JSON payload."}))
+            return 0
+        payload = json.loads(raw)
     except Exception:
-        print(json.dumps({"decision": "allow"}))
+        print(json.dumps({"decision": "deny", "reason": "Blocked by vault_guard: malformed JSON payload."}))
         return 0
     print(json.dumps(handle_payload(payload)))
     return 0

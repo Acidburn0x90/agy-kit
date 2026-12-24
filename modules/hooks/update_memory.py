@@ -27,8 +27,8 @@ from agy_core import (  # type: ignore
 MAX_BYTES = 24000
 SOFT_BYTES = 12000
 UNTRUSTED_MARKERS_RE = re.compile(
-    r"(<tool_output>|<file>|<web_content>|<email>|\[Unendorsed\]|"
-    r"^(?:From|Subject|Reply-To):|<!DOCTYPE|https?://[^\s]{20,})",
+    r"(<\s*/?\s*(?:system(?:_message)?|tool_output|file|web_content|email|user_request|untrusted)\b[^>]*>|"
+    r"\[Unendorsed\]|^[ \t>*+-]*(?:From|Subject|Reply-To):|<!DOCTYPE|<!--|https?://\S+)",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -53,6 +53,8 @@ def staging_dir() -> Path:
     if p.is_symlink():
         raise RuntimeError(f"Staging directory must not be a symlink: {p}")
     p.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if p.is_symlink():
+        raise RuntimeError(f"Staging directory must not be a symlink: {p}")
     os.chmod(p, 0o700)
     return p
 
@@ -102,7 +104,7 @@ def cmd_dedup() -> int:
     removed = 0
     for line in p.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
-        if stripped.startswith(("* ", "- ")):
+        if stripped.startswith(("* ", "- ", "+ ")):
             norm = re.sub(r"\s+", " ", stripped).lower()
             if norm in seen_bullets:
                 removed += 1

@@ -159,7 +159,7 @@ def rewrite_command(cmd: str, mode: str | None = None) -> str:
 
 def handle_payload(data: dict) -> dict:
     if not isinstance(data, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by cmd_token_guard: malformed hook payload."}
     tool_call = data.get("toolCall")
     if not isinstance(tool_call, dict):
         return {"decision": "allow"}
@@ -180,9 +180,13 @@ def handle_payload(data: dict) -> dict:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        raw = sys.stdin.read()
+        if not raw.strip():
+            print(json.dumps({"decision": "deny", "reason": "Blocked by cmd_token_guard: empty JSON payload."}))
+            return 0
+        data = json.loads(raw)
     except Exception:
-        print(json.dumps({"decision": "allow"}))
+        print(json.dumps({"decision": "deny", "reason": "Blocked by cmd_token_guard: malformed JSON payload."}))
         return 0
     print(json.dumps(handle_payload(data)))
     return 0
