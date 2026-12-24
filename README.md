@@ -194,7 +194,7 @@ Auto-generated from disk and enforced in CI via `PYTHONDONTWRITEBYTECODE=1 pytho
 | **Hook Modules** | **`17`** `.py` | `18` total files in `modules/hooks/` + `1` POSIX shell (`session_start.sh`) |
 | **Integrations** | **`6`** `.py` | `2` `.toml.tmpl` templates + `5` `systemd --user` timer/service pairs (`18` files) |
 | **Profiles** | **`4`** | `minimal`, `core`, `research`, `full` |
-| **Unit Tests** | **`68`** | Discovered across `8` `tests/test_*.py` files via `unittest` |
+| **Unit Tests** | **`76`** | Discovered across `8` `tests/test_*.py` files via `unittest` |
 <!-- END:AUTOGEN:METRICS -->
 
 ### Pinned CI Toolchain (`.github/workflows/ci.yml`)

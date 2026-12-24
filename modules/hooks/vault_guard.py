@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import sys
 
 sys.dont_write_bytecode = True
@@ -19,16 +18,17 @@ sys.dont_write_bytecode = True
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
-from agy_core import xdg_data_home, xdg_home  # type: ignore
-
-PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path")
-HOME_VAR_RE = re.compile(r"\$\{HOME\}|\$HOME\b")
-MUTATING_BINS = frozenset(
-    {
-        "tee", "mv", "rm", "rmdir", "touch", "truncate", "dd", "ln",
-        "chmod", "chown", "mkdir", "patch", "sed", "cp",
-    }
+from agy_core import (  # type: ignore
+    UNPARSEABLE_INLINE_WRITE,
+    find_shell_write_targets,
+    xdg_data_home,
+    xdg_home,
 )
+
+PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path", "path")
+CMD_KEYS = ("CommandLine", "command", "cmd")
+HOME_VAR_RE = re.compile(r"\$\{HOME\}|\$HOME\b")
+QUOTED_LITERAL_RE = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""")
 
 
 def _atlas_academics_dir() -> Path:
@@ -75,17 +75,65 @@ def is_locked_path(raw_candidate: str, cwd: str) -> bool:
     return False
 
 
+def _unparseable_touches_locked_context(cmd: str, cwd: str) -> bool:
+    cwd_cands = (Path(os.path.abspath(cwd)), Path(os.path.realpath(cwd)))
+    academics = _atlas_academics_dir()
+    acad_cands = (Path(os.path.abspath(academics)), Path(os.path.realpath(academics)))
+    extra_dirs = _extra_locked_dirs()
+
+    cmd_low = cmd.lower()
+    if "published" in cmd_low or "40-academics" in cmd_low:
+        return True
+    for ac in acad_cands:
+        if str(ac) in cmd:
+            return True
+        for cc in cwd_cands:
+            if cc == ac or cc.is_relative_to(ac):
+                return True
+
+    for raw_dir in extra_dirs:
+        for locked_p in (Path(os.path.abspath(raw_dir)), Path(os.path.realpath(raw_dir))):
+            if str(locked_p) in cmd or (locked_p.name and locked_p.name in cmd):
+                return True
+            parent_p = locked_p.parent
+            for cc in cwd_cands:
+                if cc == locked_p or cc.is_relative_to(locked_p):
+                    return True
+                if parent_p != Path(parent_p.anchor) and (cc == parent_p or cc.is_relative_to(parent_p)):
+                    return True
+
+    for cc in cwd_cands:
+        if any("draft" in part.lower() for part in cc.parts):
+            return True
+
+    for m in QUOTED_LITERAL_RE.finditer(cmd):
+        lit = m.group(2).replace('\\"', '"').replace("\\'", "'").strip()
+        if lit and is_locked_path(lit, cwd):
+            return True
+    return False
+
+
 def handle_payload(data: dict) -> dict:
     if not isinstance(data, dict):
         return {"decision": "deny", "reason": "Blocked by vault_guard: malformed hook payload."}
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else os.getcwd()
-    tool_call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
-    tool_name = str(tool_call.get("name") or data.get("toolName") or "")
-    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
+    raw_cwd = data.get("cwd")
+    if raw_cwd is not None and (not isinstance(raw_cwd, str) or "\x00" in raw_cwd):
+        return {"decision": "deny", "reason": "Blocked by vault_guard: invalid cwd."}
+    cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd.strip() else os.getcwd()
+    tool_call = data.get("toolCall")
+    if not isinstance(tool_call, dict):
+        return {"decision": "deny", "reason": "Blocked by vault_guard: malformed toolCall."}
+    args = tool_call.get("args")
+    if not isinstance(args, dict):
+        return {"decision": "deny", "reason": "Blocked by vault_guard: malformed toolCall args."}
 
     for k in PATH_KEYS:
+        if k not in args or args[k] is None:
+            continue
         val = args.get(k)
-        if isinstance(val, str) and is_locked_path(val, cwd):
+        if not isinstance(val, str) or "\x00" in val:
+            return {"decision": "deny", "reason": f"Blocked by vault_guard: invalid {k} path argument."}
+        if val.strip() and is_locked_path(val, cwd):
             return {
                 "decision": "deny",
                 "reason": (
@@ -94,23 +142,27 @@ def handle_payload(data: dict) -> dict:
                 ),
             }
 
-    if tool_name == "run_command":
-        cmd = args.get("CommandLine")
-        if isinstance(cmd, str) and cmd.strip():
-            try:
-                toks = shlex.split(cmd)
-            except ValueError:
-                toks = cmd.split()
-            has_redirect = any(op in cmd for op in (">", ">>", "tee "))
-            has_mutator = any(Path(t).name in MUTATING_BINS for t in toks)
-            if has_redirect or has_mutator:
-                for tok in toks:
-                    cleaned = tok.lstrip(">").strip("'\"")
-                    if cleaned and is_locked_path(cleaned, cwd):
-                        return {
-                            "decision": "deny",
-                            "reason": f"Blocked by vault_guard: shell mutation targeting locked published path '{cleaned}'.",
-                        }
+    for ck in CMD_KEYS:
+        if ck not in args or args[ck] is None:
+            continue
+        cmd = args.get(ck)
+        if not isinstance(cmd, str) or "\x00" in cmd:
+            return {"decision": "deny", "reason": f"Blocked by vault_guard: invalid {ck} command argument."}
+        if not cmd.strip():
+            continue
+        for raw_t in find_shell_write_targets(cmd, cwd=cwd):
+            if raw_t == UNPARSEABLE_INLINE_WRITE:
+                if _unparseable_touches_locked_context(cmd, cwd):
+                    return {
+                        "decision": "deny",
+                        "reason": "Blocked by vault_guard: unparseable shell/inline write in locked or drafts vault context.",
+                    }
+                continue
+            if is_locked_path(raw_t, cwd):
+                return {
+                    "decision": "deny",
+                    "reason": f"Blocked by vault_guard: shell mutation targeting locked published path '{raw_t}'.",
+                }
 
     return {"decision": "allow"}
 

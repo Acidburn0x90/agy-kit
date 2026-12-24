@@ -16,7 +16,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
-PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path")
+PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path", "path")
 
 BLOCKED_BASENAMES = {
     "package-lock.json",
@@ -146,19 +146,30 @@ def handle_payload(data: dict) -> dict:
         return {"decision": "deny", "reason": "Blocked by token_guard: malformed hook payload."}
     tool_call = data.get("toolCall")
     if not isinstance(tool_call, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by token_guard: malformed toolCall."}
     args = tool_call.get("args")
     if not isinstance(args, dict):
-        return {"decision": "allow"}
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else None
+        return {"decision": "deny", "reason": "Blocked by token_guard: malformed toolCall args."}
+    raw_cwd = data.get("cwd")
+    if raw_cwd is not None and (not isinstance(raw_cwd, str) or "\x00" in raw_cwd):
+        return {"decision": "deny", "reason": "Blocked by token_guard: invalid cwd."}
+    cwd = raw_cwd if isinstance(raw_cwd, str) else None
     for k in PATH_KEYS:
+        if k not in args or args[k] is None:
+            continue
         raw = args.get(k)
-        if isinstance(raw, str) and raw.strip():
+        if not isinstance(raw, str) or "\x00" in raw:
+            return {"decision": "deny", "reason": f"Blocked by token_guard: invalid {k} path argument."}
+        if raw.strip():
             resolved = _resolve_path(raw.strip(), cwd)
-            if resolved is not None:
-                verdict = _check_one_path(resolved, args)
-                if verdict is not None:
-                    return verdict
+            if resolved is None:
+                return {
+                    "decision": "deny",
+                    "reason": f"Blocked by token_guard: unable to resolve path '{raw.strip()}'.",
+                }
+            verdict = _check_one_path(resolved, args)
+            if verdict is not None:
+                return verdict
     return {"decision": "allow"}
 
 

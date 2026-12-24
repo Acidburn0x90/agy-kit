@@ -21,12 +21,14 @@ _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 from agy_core import (  # type: ignore
+    _POSIX_SHELLS,
     UNPARSEABLE_INLINE_WRITE,
     atomic_write_json,
+    extract_command_substitutions,
     find_shell_write_targets,
     split_shell_segments,
     strip_cmd_wrappers,
-    unwrap_shell_c_wrapper,
+    unwrap_shell_c_wrapper_with_pipefail,
     xdg_runtime_dir,
 )
 
@@ -147,6 +149,123 @@ def _resolve_target_path(raw: str, cwd: str | None) -> Path:
     return Path(os.path.abspath(expanded))
 
 
+def _resolve_target_candidates(raw: str, cwd: str | None) -> tuple[Path, ...]:
+    abs_p = _resolve_target_path(raw, cwd)
+    try:
+        real_p = Path(os.path.realpath(abs_p))
+    except OSError:
+        return (abs_p,)
+    return (abs_p, real_p) if real_p != abs_p else (abs_p,)
+
+
+_QUOTED_LIT_RE = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""")
+
+
+def _extract_ln_candidate_paths(cmd: str, cwd: str, _depth: int = 0) -> list[Path]:
+    """Inspect ALL source and destination paths referenced by `ln` across segments."""
+    if _depth > 5:
+        return []
+    out: list[Path] = []
+    subs, _mal = extract_command_substitutions(cmd)
+    for sub in subs:
+        out.extend(_extract_ln_candidate_paths(sub, cwd, _depth=_depth + 1))
+
+    rel_cd = ""
+    for tokens, sep, _redirs in split_shell_segments(cmd):
+        if not tokens:
+            continue
+        words = strip_cmd_wrappers(tokens)
+        if not words:
+            continue
+        eff_cwd = (
+            (rel_cd if os.path.isabs(rel_cd) else os.path.normpath(os.path.join(cwd, rel_cd)))
+            if rel_cd
+            else cwd
+        )
+        bname = os.path.basename(words[0])
+        if bname == "cd" and sep in ("&&", ";", "\n"):
+            pos_cd = [a for a in words[1:] if not a.startswith("-")]
+            if pos_cd:
+                d = os.path.expanduser(pos_cd[0])
+                rel_cd = d if os.path.isabs(d) else (os.path.normpath(os.path.join(rel_cd, d)) if rel_cd else d)
+            continue
+        if bname in ("sudo", "doas", "pkexec") and len(words) > 1:
+            j = 1
+            while j < len(words) and words[j].startswith("-"):
+                j += 2 if words[j] in ("-u", "--user") else 1
+            words = strip_cmd_wrappers(words[j:])
+            if not words:
+                continue
+            bname = os.path.basename(words[0])
+        if bname in _POSIX_SHELLS:
+            rest = words[1:]
+            for idx, tok in enumerate(rest):
+                if tok == "--":
+                    break
+                if tok == "-c" and idx + 1 < len(rest):
+                    out.extend(_extract_ln_candidate_paths(rest[idx + 1], eff_cwd, _depth=_depth + 1))
+                    break
+                if tok.startswith("-c") and len(tok) > 2:
+                    out.extend(_extract_ln_candidate_paths(tok[2:], eff_cwd, _depth=_depth + 1))
+                    break
+                if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+                    c_pos = tok.find("c", 1)
+                    script = tok[c_pos + 1 :] if c_pos + 1 < len(tok) else (rest[idx + 1] if idx + 1 < len(rest) else "")
+                    if script:
+                        out.extend(_extract_ln_candidate_paths(script, eff_cwd, _depth=_depth + 1))
+                    break
+            continue
+        if bname == "ln":
+            is_sym = False
+            t_dir: str | None = None
+            pos_ln: list[str] = []
+            j = 1
+            while j < len(words):
+                a = words[j]
+                if a == "--":
+                    pos_ln.extend(words[j + 1 :])
+                    break
+                if a in ("-s", "--symbolic") or (a.startswith("-") and not a.startswith("--") and "s" in a[1:]):
+                    is_sym = True
+                if a in ("-t", "--target-directory") and j + 1 < len(words):
+                    t_dir = words[j + 1]
+                    j += 2
+                    continue
+                if a.startswith("--target-directory="):
+                    t_dir = a.split("=", 1)[1]
+                    j += 1
+                    continue
+                if a == "-S" and j + 1 < len(words):
+                    j += 2
+                    continue
+                if a.startswith("-"):
+                    j += 1
+                    continue
+                pos_ln.append(a)
+                j += 1
+            dest_dir_for_rel: str | None = None
+            if t_dir:
+                out.extend(_resolve_target_candidates(t_dir, eff_cwd))
+                dest_dir_for_rel = str(_resolve_target_path(t_dir, eff_cwd))
+                for s in pos_ln:
+                    out.extend(_resolve_target_candidates(s, eff_cwd))
+                    bn = os.path.basename(s.rstrip("/"))
+                    if bn:
+                        out.extend(_resolve_target_candidates(os.path.join(t_dir, bn), eff_cwd))
+            else:
+                for p_arg in pos_ln:
+                    out.extend(_resolve_target_candidates(p_arg, eff_cwd))
+                if len(pos_ln) >= 2:
+                    dest_abs = _resolve_target_path(pos_ln[-1], eff_cwd)
+                    dest_dir_for_rel = str(dest_abs if dest_abs.is_dir() else dest_abs.parent)
+            if is_sym and dest_dir_for_rel:
+                srcs = pos_ln if t_dir else pos_ln[:-1]
+                for s in srcs:
+                    if not os.path.isabs(s):
+                        out.extend(_resolve_target_candidates(s, dest_dir_for_rel))
+    return out
+
+
 def _is_exec_test_segment(tokens: list[str]) -> bool:
     argv = strip_cmd_wrappers(tokens)
     if not argv:
@@ -189,8 +308,7 @@ def _is_exec_test_segment(tokens: list[str]) -> bool:
 
 def _analyze_test_command(cmd: str) -> tuple[bool, bool, bool, bool]:
     """Return (has_exec_test, leading_non_cd, trailing_nontest, masked_exit)."""
-    has_pipefail = "pipefail" in cmd
-    unwrapped = unwrap_shell_c_wrapper(cmd)
+    unwrapped, has_pipefail = unwrap_shell_c_wrapper_with_pipefail(cmd)
     segs = split_shell_segments(unwrapped)
     test_indices = [i for i, (toks, _sep, _red) in enumerate(segs) if _is_exec_test_segment(toks)]
     if not test_indices:
@@ -209,7 +327,7 @@ def _analyze_test_command(cmd: str) -> tuple[bool, bool, bool, bool]:
     masked_exit = False
     for idx in range(first_idx, len(segs)):
         sep = segs[idx][1]
-        if sep in ("||", "&"):
+        if sep in ("||", "&", "\n"):
             masked_exit = True
             break
         if sep == ";" and idx < len(segs) - 1:
@@ -283,7 +401,9 @@ def handle_payload(data: dict) -> dict:
             }
         return {}
 
-    is_post = event == "PostToolUse" or "toolResponse" in data or "result" in data
+    is_post = (event == "PostToolUse") or (
+        event != "PreToolUse" and ("toolResponse" in data or "result" in data)
+    )
     raw_tc = data.get("toolCall")
     if raw_tc is not None and not isinstance(raw_tc, dict):
         return {"decision": "deny", "reason": "TDD Gate: malformed toolCall."} if not is_post else {}
@@ -304,11 +424,11 @@ def handle_payload(data: dict) -> dict:
                 return {"decision": "deny", "reason": "TDD Gate: invalid path argument."}
             continue
         if raw.strip():
-            targets.append(_resolve_target_path(raw, cwd))
+            targets.extend(_resolve_target_candidates(raw, cwd))
 
     shell_cmds: list[str] = []
     if tool_name == "run_command":
-        for ck in ("CommandLine", "command"):
+        for ck in ("CommandLine", "command", "cmd"):
             if ck not in args or args[ck] is None:
                 continue
             cv = args.get(ck)
@@ -345,35 +465,73 @@ def handle_payload(data: dict) -> dict:
                     }
         elif tool_name == "run_command":
             for cmd in shell_cmds:
+                for ln_cand in _extract_ln_candidate_paths(cmd, cwd):
+                    if _is_char_test(ln_cand) and not allow_char:
+                        return {
+                            "decision": "deny",
+                            "reason": "Blocked by tdd_gate: linking tests/characterization/ is forbidden.",
+                        }
+                    if ln_cand.name == ".tdd-gate":
+                        return {
+                            "decision": "deny",
+                            "reason": "Blocked by tdd_gate: linking .tdd-gate is forbidden.",
+                        }
+                    if (
+                        active
+                        and ln_cand.suffix.lower() in PROD_EXTENSIONS
+                        and not _is_test_path(ln_cand)
+                        and phase in ("idle", "red_required")
+                    ):
+                        return {
+                            "decision": "deny",
+                            "reason": "TDD Gate active: linking production code blocked before Red test.",
+                        }
+
                 for raw_t in find_shell_write_targets(cmd, cwd=cwd):
                     if raw_t == UNPARSEABLE_INLINE_WRITE:
+                        cmd_low = cmd.lower()
+                        if (not allow_char and "characterization" in cmd_low) or ".tdd-gate" in cmd_low:
+                            return {
+                                "decision": "deny",
+                                "reason": "Blocked by tdd_gate: unparseable shell write referencing protected characterization/.tdd-gate target.",
+                            }
+                        for lm in _QUOTED_LIT_RE.finditer(cmd):
+                            lit = lm.group(2).replace('\\"', '"').replace("\\'", "'").strip()
+                            if not lit:
+                                continue
+                            for lc in _resolve_target_candidates(lit, cwd):
+                                if (_is_char_test(lc) and not allow_char) or lc.name == ".tdd-gate":
+                                    return {
+                                        "decision": "deny",
+                                        "reason": "Blocked by tdd_gate: unparseable shell write targeting protected characterization/.tdd-gate symlink.",
+                                    }
                         if active and phase in ("idle", "red_required"):
                             return {
                                 "decision": "deny",
                                 "reason": "Blocked by tdd_gate: unparseable inline shell write before Red test.",
                             }
                         continue
-                    t_path = _resolve_target_path(raw_t, cwd)
-                    if _is_char_test(t_path) and not allow_char:
-                        return {
-                            "decision": "deny",
-                            "reason": "Blocked by tdd_gate: shell write to tests/characterization/ is locked.",
-                        }
-                    if active and t_path.name == ".tdd-gate":
-                        return {
-                            "decision": "deny",
-                            "reason": "Blocked by tdd_gate: shell mutation targeting .tdd-gate is forbidden.",
-                        }
-                    if (
-                        active
-                        and t_path.suffix.lower() in PROD_EXTENSIONS
-                        and not _is_test_path(t_path)
-                        and phase in ("idle", "red_required")
-                    ):
-                        return {
-                            "decision": "deny",
-                            "reason": "TDD Gate active: shell write targeting production code blocked before Red test.",
-                        }
+                    for t_path in _resolve_target_candidates(raw_t, cwd):
+                        if _is_char_test(t_path) and not allow_char:
+                            return {
+                                "decision": "deny",
+                                "reason": "Blocked by tdd_gate: shell write to tests/characterization/ is locked.",
+                            }
+                        if t_path.name == ".tdd-gate":
+                            return {
+                                "decision": "deny",
+                                "reason": "Blocked by tdd_gate: shell mutation targeting .tdd-gate is forbidden.",
+                            }
+                        if (
+                            active
+                            and t_path.suffix.lower() in PROD_EXTENSIONS
+                            and not _is_test_path(t_path)
+                            and phase in ("idle", "red_required")
+                        ):
+                            return {
+                                "decision": "deny",
+                                "reason": "TDD Gate active: shell write targeting production code blocked before Red test.",
+                            }
         return {"decision": "allow"}
 
     # PostToolUse state transitions
@@ -403,8 +561,10 @@ def handle_payload(data: dict) -> dict:
                 if raw_t == UNPARSEABLE_INLINE_WRITE:
                     wrote_prod = True
                     break
-                tp = _resolve_target_path(raw_t, cwd)
-                if tp.suffix.lower() in PROD_EXTENSIONS and not _is_test_path(tp):
+                if any(
+                    tp.suffix.lower() in PROD_EXTENSIONS and not _is_test_path(tp)
+                    for tp in _resolve_target_candidates(raw_t, cwd)
+                ):
                     wrote_prod = True
                     break
 
@@ -422,7 +582,7 @@ def handle_payload(data: dict) -> dict:
                 if not leading_non_cd and not trailing_nontest and not masked_exit:
                     st["phase"] = "red_verified"
                     changed = True
-            elif not masked_exit and not leading_non_cd:
+            elif not masked_exit and not leading_non_cd and not trailing_nontest:
                 st["phase"] = "green_verified"
                 changed = True
 
@@ -452,7 +612,9 @@ def main() -> int:
         out = handle_payload(payload)
     except Exception as exc:
         event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
-        is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+        is_post = (event == "PostToolUse") or (
+            event != "PreToolUse" and ("toolResponse" in payload or "result" in payload)
+        )
         is_stop = event == "Stop" or ("terminationReason" in payload and "toolCall" not in payload)
         out = {"decision": "deny", "reason": f"TDD Gate error (fail-closed): {exc}"} if (not is_post and not is_stop) else {}
     print(json.dumps(out))

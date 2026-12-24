@@ -59,6 +59,13 @@ MAX_PREINVOCATION_FINDING_CHARS = 140
 READ_TOOLS = frozenset({"read_file", "view_file"})
 WRITE_TOOLS = frozenset({"edit_file", "write_file", "replace_file_content", "write_to_file"})
 PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path", "path")
+_ABS_PATH_CAND_RE = re.compile(r"""(?:^|[\s'"=(,:])(/(?:[^\s'"`\\);,]+))""")
+_QUOTED_STR_RE = re.compile(r"""(['"])((?:\\.|(?!\1).)*)\1""")
+_SUSPICIOUS_PATH_EXPR_RE = re.compile(
+    r"(?:~|\$HOME\b|\$\{HOME\}|\$PWD\b|\$\{PWD\}|\$OLDPWD\b|\$\{OLDPWD\}|\.\.|"
+    r"\bchr\s*\(|\bfromhex\b|\bb64decode\b|\\x2f|\\057)",
+    re.IGNORECASE,
+)
 
 
 def _sanitize(val: Any) -> str:
@@ -359,7 +366,9 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
         return {"decision": "deny", "reason": "COORD_INVALID_PAYLOAD: payload must be a JSON object."}
     event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
     is_pre_inv = event == "PreInvocation" or ("invocationNum" in payload and "toolCall" not in payload)
-    is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+    is_post = (event == "PostToolUse") or (
+        event != "PreToolUse" and ("toolResponse" in payload or "result" in payload)
+    )
     conv_id = _resolve_session_id(payload, ephemeral_if_missing=not is_pre_inv)
     raw_cwd = payload.get("cwd")
     if raw_cwd is not None and (not isinstance(raw_cwd, str) or "\x00" in raw_cwd):
@@ -464,8 +473,47 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
                 return True
             return False
 
+        def _cmd_strictly_confined_to_exempt_tmp(
+            cmd_list: list[str], extra_paths: list[str], cur_cwd: str
+        ) -> bool:
+            if not _is_exempt_dir(os.path.realpath(cur_cwd)):
+                return False
+            for ep in extra_paths:
+                if ep == UNPARSEABLE_INLINE_WRITE:
+                    continue
+                if not _is_exempt_dir(os.path.realpath(_expand_unrealpath(ep, cur_cwd))):
+                    return False
+            allowed_exec_prefixes = ("/usr/bin/", "/bin/", "/usr/local/bin/")
+            for raw_cmd in cmd_list:
+                if _SUSPICIOUS_PATH_EXPR_RE.search(raw_cmd):
+                    return False
+                cands = [m.group(1) for m in _ABS_PATH_CAND_RE.findall(raw_cmd)] if False else [
+                    m.group(1) for m in _ABS_PATH_CAND_RE.finditer(raw_cmd)
+                ]
+                for qm in _QUOTED_STR_RE.finditer(raw_cmd):
+                    lit = qm.group(2).replace('\\"', '"').replace("\\'", "'").strip()
+                    if lit.startswith("/"):
+                        cands.append(lit)
+                for cand in cands:
+                    if cand.startswith("/dev/"):
+                        continue
+                    if cand.startswith(allowed_exec_prefixes) and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                        continue
+                    try:
+                        cand_real = os.path.realpath(cand)
+                    except OSError:
+                        return False
+                    if not _is_exempt_dir(cand_real):
+                        return False
+            return True
+
         if tool_name == "run_command" and UNPARSEABLE_INLINE_WRITE in raw_paths:
-            if not is_post and not _is_exempt_dir(os.path.realpath(cwd)):
+            cmd_blobs = [
+                str(args[k])
+                for k in ("CommandLine", "command", "cmd")
+                if isinstance(args.get(k), str) and str(args[k]).strip()
+            ]
+            if not is_post and not _cmd_strictly_confined_to_exempt_tmp(cmd_blobs, raw_paths, cwd):
                 return {
                     "decision": "deny",
                     "reason": "COORD_UNPARSEABLE_SHELL_WRITE: refusing unparseable shell write.",
@@ -475,7 +523,9 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
                 return {"decision": "allow"} if not is_post else {}
 
         resolved_targets: list[tuple[str, Path, Path]] = []
+        dir_targets: list[str] = []
         seen_canon: set[str] = set()
+        seen_dirs: set[str] = set()
         for rp in raw_paths:
             unrealpath = _expand_unrealpath(rp, cwd)
             if os.path.islink(unrealpath):
@@ -496,6 +546,12 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
             if tool_name == "run_command":
                 try:
                     st_chk = os.lstat(canon)
+                    if stat.S_ISDIR(st_chk.st_mode):
+                        d_str = str(canon)
+                        if d_str not in seen_dirs:
+                            seen_dirs.add(d_str)
+                            dir_targets.append(d_str)
+                        continue
                     if not stat.S_ISREG(st_chk.st_mode):
                         continue
                 except OSError:
@@ -505,11 +561,29 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
                 seen_canon.add(t_str)
                 resolved_targets.append((t_str, Path(unrealpath), canon))
 
-        if not resolved_targets:
+        if not resolved_targets and not dir_targets:
             return {"decision": "allow"} if not is_post else {}
 
         if not is_post and (tool_name in WRITE_TOOLS or tool_name == "run_command"):
             conn.execute("BEGIN IMMEDIATE;")
+            for d_str in dir_targets:
+                d_norm = d_str.rstrip(os.sep)
+                prefix = (d_norm + os.sep) if d_norm else os.sep
+                sub_lease = conn.execute(
+                    "SELECT path, conv_id, expires_ts FROM leases "
+                    "WHERE conv_id != ? AND expires_ts > ? "
+                    "AND (path = ? OR substr(path, 1, ?) = ?) LIMIT 1",
+                    (conv_id, now_ts, d_str, len(prefix), prefix),
+                ).fetchone()
+                if sub_lease is not None:
+                    conn.execute("ROLLBACK;")
+                    return {
+                        "decision": "deny",
+                        "reason": (
+                            f"COORD_LOCK_CONFLICT: directory '{d_str}' contains '{sub_lease['path']}' "
+                            f"actively locked by session {sub_lease['conv_id'][:8]}."
+                        ),
+                    }
             for t_str, unreal_p, _target in resolved_targets:
                 lease = conn.execute("SELECT conv_id, expires_ts FROM leases WHERE path = ?", (t_str,)).fetchone()
                 if lease and lease["conv_id"] != conv_id and float(lease["expires_ts"]) > now_ts:
@@ -663,7 +737,9 @@ def main(argv: list[str] | None = None) -> int:
         out = handle_hook(payload)
     except Exception as exc:
         event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
-        is_post = event == "PostToolUse" or "toolResponse" in payload or "result" in payload
+        is_post = (event == "PostToolUse") or (
+            event != "PreToolUse" and ("toolResponse" in payload or "result" in payload)
+        )
         is_pre_inv = event == "PreInvocation" or ("invocationNum" in payload and "toolCall" not in payload)
         if not is_post and not is_pre_inv:
             out = {"decision": "deny", "reason": f"COORD_HOOK_ERROR: {exc}"}

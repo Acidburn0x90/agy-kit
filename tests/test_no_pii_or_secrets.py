@@ -283,6 +283,166 @@ class TestNoPiiOrSecrets(unittest.TestCase):
         self.assertEqual(scan_text_for_pii_and_secrets(spec_text, rel_path="SPEC.md"), [])
         self.assertIn("agy-harness-scout", spec_text)
 
+    def _verify_git_history_noreply_and_zero_pii(
+        self,
+        repo_dir: Path,
+        *,
+        git_bin: str,
+        min_full_commits: int = 1,
+        allow_shallow: bool = False,
+    ) -> int:
+        import subprocess
+
+        identity_re = re.compile(r"^([^<>]+?)\s+<([^<>@\s]+@[^<>@\s]+)>$")
+        shallow_proc = subprocess.run(
+            [git_bin, "-C", str(repo_dir), "rev-parse", "--is-shallow-repository"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(shallow_proc.returncode, 0, shallow_proc.stderr)
+        is_shallow = shallow_proc.stdout.strip().lower() == "true"
+        if os.environ.get("GITHUB_ACTIONS") == "true" and not allow_shallow:
+            self.assertFalse(
+                is_shallow,
+                "CI checkout must not be shallow (set fetch-depth: 0 on actions/checkout in ci.yml)",
+            )
+
+        author_proc = subprocess.run(
+            [git_bin, "-C", str(repo_dir), "log", "--all", "HEAD", "--format=%an <%ae>"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(author_proc.returncode, 0, author_proc.stderr)
+        committer_proc = subprocess.run(
+            [git_bin, "-C", str(repo_dir), "log", "--all", "HEAD", "--format=%cn <%ce>"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(committer_proc.returncode, 0, committer_proc.stderr)
+        msg_proc = subprocess.run(
+            [git_bin, "-C", str(repo_dir), "log", "--all", "HEAD", "--format=%B"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(msg_proc.returncode, 0, msg_proc.stderr)
+
+        authors = [ln.strip() for ln in author_proc.stdout.splitlines() if ln.strip()]
+        committers = [ln.strip() for ln in committer_proc.stdout.splitlines() if ln.strip()]
+        self.assertGreaterEqual(len(authors), 1)
+        self.assertEqual(len(authors), len(committers))
+        if not is_shallow:
+            self.assertGreaterEqual(len(authors), min_full_commits)
+
+        pii_hits = (
+            scan_text_for_pii_and_secrets(author_proc.stdout, rel_path="git-log-authors")
+            + scan_text_for_pii_and_secrets(committer_proc.stdout, rel_path="git-log-committers")
+            + scan_text_for_pii_and_secrets(msg_proc.stdout, rel_path="git-log-messages")
+        )
+        self.assertEqual(pii_hits, [], "PII/secret leaks in git history:\n" + "\n".join(pii_hits))
+
+        for ln in authors:
+            m = identity_re.fullmatch(ln)
+            self.assertIsNotNone(m, f"Malformed author line: {ln!r}")
+            assert m is not None
+            name, email = m.group(1), m.group(2)
+            self.assertIn(name, {"Acidburn0x90", "dependabot[bot]"}, f"Unexpected git author: {ln!r}")
+            self.assertTrue(email.endswith("@users.noreply.github.com"), f"Non-noreply author: {ln!r}")
+            if name == "Acidburn0x90":
+                self.assertEqual(email, "82596442+Acidburn0x90@users.noreply.github.com")
+
+        for ln in committers:
+            m = identity_re.fullmatch(ln)
+            self.assertIsNotNone(m, f"Malformed committer line: {ln!r}")
+            assert m is not None
+            name, email = m.group(1), m.group(2)
+            self.assertIn(
+                name,
+                {"Acidburn0x90", "dependabot[bot]", "GitHub"},
+                f"Unexpected git committer: {ln!r}",
+            )
+            self.assertTrue(
+                email.endswith("@users.noreply.github.com")
+                or (name == "GitHub" and email == "noreply@github.com"),
+                f"Non-noreply committer: {ln!r}",
+            )
+            if name == "Acidburn0x90":
+                self.assertEqual(email, "82596442+Acidburn0x90@users.noreply.github.com")
+
+        return len(authors)
+
+    def test_full_git_history_noreply_and_ci_fetch_depth_zero(self) -> None:
+        import shutil
+        import subprocess
+        import tempfile
+        from unittest import mock
+        import yaml
+
+        # 1. Verify ci.yml test job uses fetch-depth: 0
+        ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+        ci_doc = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+        test_steps = ci_doc["jobs"]["test"]["steps"]
+        checkout_steps = [
+            s for s in test_steps if str(s.get("uses", "")).startswith("actions/checkout@")
+        ]
+        self.assertEqual(len(checkout_steps), 1)
+        self.assertEqual(
+            checkout_steps[0].get("with", {}).get("fetch-depth"),
+            0,
+            "ci.yml test job actions/checkout must set fetch-depth: 0",
+        )
+
+        # 2. Verify full repo history has zero PII and strictly noreply identities
+        git_bin = shutil.which("git")
+        if not git_bin or not (REPO_ROOT / ".git").exists():
+            self.skipTest("git checkout unavailable")
+        self._verify_git_history_noreply_and_zero_pii(REPO_ROOT, git_bin=git_bin, min_full_commits=13)
+
+        # 3. Verify historical non-HEAD personal email fails & shallow CI clone fails under GITHUB_ACTIONS=true
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            base_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp)}
+            pub_env = {
+                "GIT_AUTHOR_NAME": "Acidburn0x90",
+                "GIT_AUTHOR_EMAIL": "82596442+Acidburn0x90@users.noreply.github.com",
+                "GIT_COMMITTER_NAME": "Acidburn0x90",
+                "GIT_COMMITTER_EMAIL": "82596442+Acidburn0x90@users.noreply.github.com",
+            }
+            bad_env = {
+                "GIT_AUTHOR_NAME": "Legacy Example",
+                "GIT_AUTHOR_EMAIL": "legacy@personal.invalid",
+                "GIT_COMMITTER_NAME": "Legacy Example",
+                "GIT_COMMITTER_EMAIL": "legacy@personal.invalid",
+            }
+
+            dirty = tmp / "dirty"
+            dirty.mkdir()
+            subprocess.run([git_bin, "-C", str(dirty), "init", "-b", "main"], env=base_env, check=True, capture_output=True)
+            (dirty / "a.txt").write_text("1\n", encoding="utf-8")
+            subprocess.run([git_bin, "-C", str(dirty), "add", "a.txt"], env=base_env, check=True)
+            subprocess.run([git_bin, "-C", str(dirty), "commit", "-m", "c1"], env={**base_env, **bad_env}, check=True, capture_output=True)
+            (dirty / "a.txt").write_text("2\n", encoding="utf-8")
+            subprocess.run([git_bin, "-C", str(dirty), "add", "a.txt"], env=base_env, check=True)
+            subprocess.run([git_bin, "-C", str(dirty), "commit", "-m", "c2"], env={**base_env, **pub_env}, check=True, capture_output=True)
+            with self.assertRaises(AssertionError):
+                self._verify_git_history_noreply_and_zero_pii(dirty, git_bin=git_bin, min_full_commits=2)
+
+            clean = tmp / "clean"
+            clean.mkdir()
+            subprocess.run([git_bin, "-C", str(clean), "init", "-b", "main"], env=base_env, check=True, capture_output=True)
+            (clean / "a.txt").write_text("1\n", encoding="utf-8")
+            subprocess.run([git_bin, "-C", str(clean), "add", "a.txt"], env=base_env, check=True)
+            subprocess.run([git_bin, "-C", str(clean), "commit", "-m", "c1"], env={**base_env, **pub_env}, check=True, capture_output=True)
+            shallow = tmp / "shallow"
+            subprocess.run([git_bin, "clone", "--depth", "1", f"file://{clean}", str(shallow)], env=base_env, check=True, capture_output=True)
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=False):
+                with self.assertRaises(AssertionError):
+                    self._verify_git_history_noreply_and_zero_pii(shallow, git_bin=git_bin, min_full_commits=1)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -162,11 +162,13 @@ def handle_payload(data: dict) -> dict:
         return {"decision": "deny", "reason": "Blocked by cmd_token_guard: malformed hook payload."}
     tool_call = data.get("toolCall")
     if not isinstance(tool_call, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by cmd_token_guard: malformed toolCall."}
     args = tool_call.get("args")
     if not isinstance(args, dict):
-        return {"decision": "allow"}
+        return {"decision": "deny", "reason": "Blocked by cmd_token_guard: malformed toolCall args."}
     cmd = args.get("CommandLine")
+    if cmd is not None and (not isinstance(cmd, str) or "\x00" in cmd):
+        return {"decision": "deny", "reason": "Blocked by cmd_token_guard: invalid CommandLine."}
     if not isinstance(cmd, str):
         return {"decision": "allow"}
     mode = detect_cap_mode(cmd)
