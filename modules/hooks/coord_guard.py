@@ -11,6 +11,8 @@ Lifecycle events:
 
 CLI:
   agy-coord --recent [--minutes 60] [--json] [--db PATH]
+  agy-coord --post-finding TEXT [--topic TOPIC] [--session ID] [--ttl SECS] [--json] [--db PATH]
+  agy-coord --findings [--topic TOPIC] [--session ID] [--json] [--db PATH]
 """
 from __future__ import annotations
 
@@ -37,6 +39,14 @@ MAX_HASH_BYTES = 10 * 1024 * 1024
 LEASE_TTL_S = 15.0
 LOOKBACK_S = 3600.0
 MAX_DELTA_ITEMS = 8
+DEFAULT_FINDING_TTL_S = 3600.0
+MIN_FINDING_TTL_S = 10.0
+MAX_FINDING_TTL_S = 86400.0
+MAX_FINDINGS_ROWS = 500
+MAX_FINDING_CHARS = 240
+MAX_TOPIC_CHARS = 48
+MAX_PREINVOCATION_FINDINGS = 4
+MAX_PREINVOCATION_FINDING_CHARS = 140
 
 READ_TOOLS = frozenset({"read_file", "view_file"})
 WRITE_TOOLS = frozenset({"edit_file", "write_file", "replace_file_content", "write_to_file"})
@@ -102,8 +112,29 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
             conv_id TEXT PRIMARY KEY,
             last_seq INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS findings (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts REAL NOT NULL,
+            expires_ts REAL NOT NULL,
+            conv_id TEXT NOT NULL,
+            topic TEXT NOT NULL DEFAULT 'general',
+            summary TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_findings_expires_seq ON findings(expires_ts, seq DESC);
+        CREATE TABLE IF NOT EXISTS finding_cursors (
+            conv_id TEXT PRIMARY KEY,
+            last_seq INTEGER NOT NULL,
+            updated_ts REAL NOT NULL
+        );
         """
     )
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists() and not p.is_symlink():
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
     return conn
 
 
@@ -133,11 +164,89 @@ def _extract_target_path(args: dict, cwd: str | None) -> Path | None:
     return None
 
 
-def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
+def post_finding(
+    db_path: Path,
+    *,
+    summary: str,
+    conv_id: str = "cli",
+    topic: str = "general",
+    ttl_s: float = DEFAULT_FINDING_TTL_S,
+    now: float | None = None,
+) -> dict[str, Any]:
+    clean_summary = _sanitize((summary or "").strip())[:MAX_FINDING_CHARS]
+    if not clean_summary:
+        raise ValueError("finding summary must be non-empty")
+    clean_topic = (_sanitize((topic or "general").strip())[:MAX_TOPIC_CHARS]) or "general"
+    clean_conv = (_sanitize((conv_id or "cli").strip())[:64]) or "cli"
+    clamped_ttl = min(MAX_FINDING_TTL_S, max(MIN_FINDING_TTL_S, float(ttl_s)))
+    ts = time.time() if now is None else float(now)
+    expires_ts = ts + clamped_ttl
+
+    conn = _open_db(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        conn.execute("DELETE FROM findings WHERE expires_ts <= ?;", (ts,))
+        cur = conn.execute(
+            "INSERT INTO findings(ts, expires_ts, conv_id, topic, summary) VALUES (?, ?, ?, ?, ?);",
+            (ts, expires_ts, clean_conv, clean_topic, clean_summary),
+        )
+        seq = int(cur.lastrowid or 0)
+        conn.execute(
+            "DELETE FROM findings WHERE seq NOT IN "
+            "(SELECT seq FROM findings ORDER BY seq DESC LIMIT ?);",
+            (MAX_FINDINGS_ROWS,),
+        )
+        conn.execute("COMMIT;")
+        return {
+            "seq": seq,
+            "ts": ts,
+            "expires_ts": expires_ts,
+            "ttl_s": clamped_ttl,
+            "conv_id": clean_conv,
+            "topic": clean_topic,
+            "summary": clean_summary,
+        }
+    finally:
+        conn.close()
+
+
+def query_findings(
+    db_path: Path,
+    *,
+    topic: str | None = None,
+    session: str | None = None,
+    limit: int = 50,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
+    if not db_path.is_file():
+        return []
+    ts = time.time() if now is None else float(now)
+    cap = max(1, min(int(limit), MAX_FINDINGS_ROWS + 100))
+    clean_topic = topic.strip() if topic and topic.strip() else None
+    clean_sess = session.strip() if session and session.strip() else None
+    like_sess = f"{clean_sess}%" if clean_sess else None
+
+    conn = _open_db(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT seq, ts, expires_ts, conv_id, topic, summary "
+            "FROM findings "
+            "WHERE expires_ts > ? "
+            "AND (? IS NULL OR topic = ?) "
+            "AND (? IS NULL OR conv_id = ? OR conv_id LIKE ?) "
+            "ORDER BY seq DESC LIMIT ?;",
+            (ts, clean_topic, clean_topic, clean_sess, clean_sess, like_sess, cap),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = None) -> dict:
     event = str(payload.get("hookEventName") or payload.get("event") or "").strip()
     conv_id = str(payload.get("conversationId") or "default").strip()
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
-    now = time.time()
+    now_ts = time.time() if now is None else float(now)
 
     conn = _open_db(_resolve_db_path(db_path))
     try:
@@ -149,7 +258,7 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
                 rows = conn.execute(
                     "SELECT seq, ts, conv_id, tool, path FROM mutations "
                     "WHERE conv_id != ? AND ts >= ? ORDER BY seq DESC LIMIT ?",
-                    (conv_id, now - LOOKBACK_S, MAX_DELTA_ITEMS),
+                    (conv_id, now_ts - LOOKBACK_S, MAX_DELTA_ITEMS),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -162,19 +271,45 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
                 "INSERT OR REPLACE INTO cursors(conv_id, last_seq) VALUES (?, ?)",
                 (conv_id, int(max_seq_row["m"])),
             )
-            if not rows:
-                return {}
-            bullets = [
-                f"- {_sanitize(r['path'])} (by {_sanitize(r['conv_id'][:8])}, "
-                f"{max(1, int((now - float(r['ts'])) // 60))}m ago via {_sanitize(r['tool'])})"
-                for r in rows
-            ]
-            msg = (
-                "[coord_guard] Cross-session file edits since your last turn:\n"
-                + "\n".join(bullets)
-                + "\nRe-read any listed file before editing."
+
+            fcur_row = conn.execute("SELECT last_seq FROM finding_cursors WHERE conv_id = ?", (conv_id,)).fetchone()
+            last_fseq = int(fcur_row["last_seq"]) if fcur_row is not None else 0
+            max_fseq = int(
+                conn.execute("SELECT COALESCE(MAX(seq), 0) FROM findings WHERE expires_ts > ?", (now_ts,)).fetchone()[0]
             )
-            return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
+            finding_rows = conn.execute(
+                "SELECT seq, ts, conv_id, topic, summary FROM findings "
+                "WHERE seq > ? AND expires_ts > ? AND conv_id != ? ORDER BY seq DESC LIMIT ?",
+                (last_fseq, now_ts, conv_id, MAX_PREINVOCATION_FINDINGS),
+            ).fetchall()
+            conn.execute(
+                "INSERT OR REPLACE INTO finding_cursors(conv_id, last_seq, updated_ts) VALUES (?, ?, ?)",
+                (conv_id, max(last_fseq, max_fseq), now_ts),
+            )
+
+            if not rows and not finding_rows:
+                return {}
+            sections: list[str] = []
+            if rows:
+                bullets = [
+                    f"- {_sanitize(r['path'])} (by {_sanitize(r['conv_id'][:8])}, "
+                    f"{max(1, int((now_ts - float(r['ts'])) // 60))}m ago via {_sanitize(r['tool'])})"
+                    for r in rows
+                ]
+                sections.append(
+                    "[coord_guard] Cross-session file edits since your last turn:\n"
+                    + "\n".join(bullets)
+                    + "\nRe-read any listed file before editing."
+                )
+            if finding_rows:
+                fbullets = [
+                    f"- [{_sanitize(r['topic'])[:MAX_TOPIC_CHARS]}] "
+                    f"{_sanitize(r['summary'])[:MAX_PREINVOCATION_FINDING_CHARS]} "
+                    f"(by {_sanitize(r['conv_id'][:8])})"
+                    for r in finding_rows
+                ]
+                sections.append("[coord_guard] Live findings from sibling sessions:\n" + "\n".join(fbullets))
+            return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(sections)}}]}
 
         tool_call = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
         tool_name = str(tool_call.get("name") or payload.get("toolName") or "").strip()
@@ -189,7 +324,7 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
         if not is_post and tool_name in WRITE_TOOLS:
             conn.execute("BEGIN IMMEDIATE;")
             lease = conn.execute("SELECT conv_id, expires_ts FROM leases WHERE path = ?", (t_str,)).fetchone()
-            if lease and lease["conv_id"] != conv_id and float(lease["expires_ts"]) > now:
+            if lease and lease["conv_id"] != conv_id and float(lease["expires_ts"]) > now_ts:
                 conn.execute("COMMIT;")
                 return {
                     "decision": "deny",
@@ -209,7 +344,7 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
                 if snap is None:
                     recent_other = conn.execute(
                         "SELECT conv_id FROM mutations WHERE path = ? AND conv_id != ? AND ts >= ? LIMIT 1",
-                        (t_str, conv_id, now - LOOKBACK_S),
+                        (t_str, conv_id, now_ts - LOOKBACK_S),
                     ).fetchone()
                     if recent_other is not None:
                         conn.execute("COMMIT;")
@@ -219,7 +354,7 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
                         }
             conn.execute(
                 "INSERT OR REPLACE INTO leases(path, conv_id, expires_ts) VALUES (?, ?, ?)",
-                (t_str, conv_id, now + LEASE_TTL_S),
+                (t_str, conv_id, now_ts + LEASE_TTL_S),
             )
             conn.execute("COMMIT;")
             return {"decision": "allow"}
@@ -228,7 +363,7 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
             sha = _file_sha256(target)
             conn.execute(
                 "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
-                (conv_id, t_str, sha, now),
+                (conv_id, t_str, sha, now_ts),
             )
             return {}
 
@@ -237,11 +372,11 @@ def handle_hook(payload: dict, db_path: Path | None = None) -> dict:
             conn.execute("DELETE FROM leases WHERE path = ? AND conv_id = ?", (t_str, conv_id))
             conn.execute(
                 "INSERT INTO mutations(ts, conv_id, tool, path, sha256_after) VALUES (?, ?, ?, ?, ?)",
-                (now, conv_id, tool_name, t_str, sha),
+                (now_ts, conv_id, tool_name, t_str, sha),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO reads(conv_id, path, sha256, updated_ts) VALUES (?, ?, ?, ?)",
-                (conv_id, t_str, sha, now),
+                (conv_id, t_str, sha, now_ts),
             )
             return {}
         return {"decision": "allow"} if not is_post else {}
@@ -253,13 +388,50 @@ def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if argv:
-        parser = argparse.ArgumentParser(description="Inspect cross-session coordination ledger.")
+        parser = argparse.ArgumentParser(description="Inspect cross-session coordination & live findings ledger.")
         parser.add_argument("--recent", action="store_true", help="List recent file mutations")
         parser.add_argument("--minutes", type=int, default=60)
+        parser.add_argument("--post-finding", default=None, metavar="SUMMARY", help="Publish a bounded live finding")
+        parser.add_argument("--findings", action="store_true", help="List active non-expired live findings")
+        parser.add_argument("--topic", default=None)
+        parser.add_argument("--session", default=None)
+        parser.add_argument("--ttl", type=float, default=DEFAULT_FINDING_TTL_S)
         parser.add_argument("--db", default=None)
         parser.add_argument("--json", action="store_true")
         args = parser.parse_args(argv)
-        conn = _open_db(_resolve_db_path(args.db))
+        resolved_db = _resolve_db_path(args.db)
+        if args.post_finding is not None:
+            default_sess = (
+                args.session
+                or os.environ.get("AGY_CONVERSATION_ID", "").strip()
+                or os.environ.get("CONVERSATION_ID", "").strip()
+                or "cli"
+            )
+            try:
+                created = post_finding(
+                    resolved_db,
+                    summary=args.post_finding,
+                    conv_id=default_sess,
+                    topic=args.topic or "general",
+                    ttl_s=args.ttl,
+                )
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+            if args.json:
+                print(json.dumps(created, indent=2))
+            else:
+                print(f"FINDING_POSTED\t{created['seq']}\t{created['topic']}\t{int(created['ttl_s'])}s")
+            return 0
+        if args.findings:
+            f_rows = query_findings(resolved_db, topic=args.topic, session=args.session)
+            if args.json:
+                print(json.dumps(f_rows, indent=2))
+            else:
+                for r in f_rows:
+                    print(f"{r['seq']}\t{r['conv_id'][:8]}\t[{r['topic']}]\t{r['summary']}")
+            return 0
+        conn = _open_db(resolved_db)
         cutoff = time.time() - (args.minutes * 60)
         rows = [
             dict(r)

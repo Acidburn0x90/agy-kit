@@ -212,6 +212,60 @@ class TestScriptAndSandboxHardening(unittest.TestCase):
             self.assertTrue(decoy.is_file(), "atomic_symlink clobbered predictable PID-named sibling file")
             self.assertEqual(decoy.read_text(encoding="utf-8"), "keep-me")
 
+    def test_coord_guard_shared_live_findings_channel(self) -> None:
+        cg = _load_module("coord_guard_findings", HOOKS_DIR / "coord_guard.py")
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "coord" / "coord.db"
+            now = 50_000.0
+            created = cg.post_finding(
+                db,
+                summary="actionlint requires 40-char SHA pins",
+                conv_id="sess-alpha-1",
+                topic="ci",
+                ttl_s=120.0,
+                now=now,
+            )
+            self.assertEqual(created["topic"], "ci")
+            self.assertEqual(stat.S_IMODE(os.lstat(db).st_mode), 0o600)
+
+            cg.post_finding(
+                db,
+                summary="ephemeral finding",
+                conv_id="sess-beta-2",
+                topic="tmp",
+                ttl_s=20.0,
+                now=now,
+            )
+            self.assertEqual(len(cg.query_findings(db, now=now + 5.0)), 2)
+            self.assertEqual(len(cg.query_findings(db, topic="ci", now=now + 5.0)), 1)
+            self.assertEqual(len(cg.query_findings(db, now=now + 25.0)), 1)
+
+            # Own finding is not echoed back; sibling finding is injected once on PreInvocation
+            cg.post_finding(
+                db,
+                summary="self finding must not echo",
+                conv_id="sess-reader",
+                topic="self",
+                ttl_s=120.0,
+                now=now + 1.0,
+            )
+            out1 = cg.handle_hook({"hookEventName": "PreInvocation", "conversationId": "sess-reader"}, db_path=db, now=now + 2.0)
+            msg = out1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Live findings from sibling sessions:", msg)
+            self.assertIn("40-char SHA pins", msg)
+            self.assertNotIn("self finding must not echo", msg)
+
+            out2 = cg.handle_hook({"hookEventName": "PreInvocation", "conversationId": "sess-reader"}, db_path=db, now=now + 3.0)
+            self.assertEqual(out2, {})
+
+            import io
+
+            buf = io.StringIO()
+            with mock.patch("sys.stdout", buf):
+                rc_post = cg.main(["--db", str(db), "--post-finding", "cli finding", "--topic", "ops", "--session", "sess-cli", "--ttl", "60", "--json"])
+            self.assertEqual(rc_post, 0)
+            self.assertEqual(json.loads(buf.getvalue())["topic"], "ops")
+
 
 if __name__ == "__main__":
     unittest.main()
