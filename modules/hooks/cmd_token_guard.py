@@ -152,7 +152,7 @@ def should_cap(cmd: str) -> bool:
 def rewrite_command(cmd: str, mode: str | None = None) -> str:
     stream_cap_bin = os.environ.get("AGY_STREAM_CAP_BIN", "stream-cap")
     resolved_mode = mode if mode is not None else (detect_cap_mode(cmd) or "auto")
-    cap_args = f"{stream_cap_bin} -n 80 --mode test" if resolved_mode == "test" else f"{stream_cap_bin} -n 80"
+    cap_args = f"{stream_cap_bin} -n 80 --mode test" if resolved_mode == "test" else f"{stream_cap_bin} -n 60"
     inner = f"{cmd.strip()} 2>&1 | {cap_args}"
     return f"bash -o pipefail -c {shlex.quote(inner)}"
 

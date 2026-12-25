@@ -18,8 +18,8 @@ DEFAULT_DB_PATH = Path.home() / ".local" / "state" / "agy-time" / "sessions.db"
 DEFAULT_BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
 DEFAULT_PLAN = "ai-ultra"
 PRUNE_TTL_S = 30 * 86400.0
-MEGA_SESSION_BYTES = 500 * 1024
-MEGA_SESSION_STEPS = 150
+MEGA_SESSION_BYTES = 250 * 1024
+MEGA_SESSION_STEPS = 120
 BURN_CACHE_TTL_S = 60.0
 BURN_CACHE_SCHEMA_VERSION = 1
 
@@ -124,7 +124,7 @@ def _last_checkpoint_tail_offset(fh, size_bytes: int) -> int:
 
 
 def _check_mega_session(conv_id: str, brain_dir: Path) -> str | None:
-    """Return compact mega-session nudge if post-checkpoint transcript > 500 KB or > 150 steps (fail-open)."""
+    """Return compact mega-session nudge if post-checkpoint transcript > 250 KB or > 120 steps (fail-open)."""
     if not conv_id or "/" in conv_id or "\\" in conv_id or conv_id in (".", ".."):
         return None
     tpath = brain_dir / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
@@ -151,7 +151,7 @@ def _check_mega_session(conv_id: str, brain_dir: Path) -> str | None:
         return None
     if tail_bytes > MEGA_SESSION_BYTES or step_count > MEGA_SESSION_STEPS:
         size_kb = max(1, round(tail_bytes / 1024))
-        return f"mega-session ({size_kb}KB, {step_count} steps) -> consider /compact"
+        return f"mega-session {size_kb}KB/{step_count}st /compact"
     return None
 
 
@@ -271,7 +271,7 @@ def _write_burn_cache(
 def _format_burn_nudge(pressure: str, p5: float, p7: float, plan: str) -> str | None:
     if pressure not in ("amber", "red"):
         return None
-    return f"burn {pressure.upper()} (5h {p5:.0f}%, 7d {p7:.0f}%, plan={plan}) -> agy-route-model"
+    return f"burn {pressure.upper()} 5h:{p5:.0f}% 7d:{p7:.0f}% {plan} agy-route"
 
 
 def _check_burn_pressure(
@@ -437,7 +437,7 @@ def process_hook_payload(
                 "INSERT INTO sessions (conv_id, start_ts, last_ts, turn_count) VALUES (?, ?, ?, 1);",
                 (conv_id, ts, ts),
             )
-            line = f"[time] {local} | session start (turn 1)"
+            line = f"[t] {local} | t1"
         else:
             start_ts, last_ts, turn_count = float(row[0]), float(row[1]), int(row[2])
             turn = turn_count + 1
@@ -445,7 +445,7 @@ def process_hook_payload(
                 "UPDATE sessions SET last_ts = ?, turn_count = ? WHERE conv_id = ?;",
                 (ts, turn, conv_id),
             )
-            line = f"[time] {local} | Δturn: {_fmt_age(ts - last_ts)} | session: {_fmt_age(ts - start_ts)}, turn {turn}"
+            line = f"[t] {local} | Δ{_fmt_age(ts - last_ts)} s{_fmt_age(ts - start_ts)} t{turn}"
         conn.execute("COMMIT;")
         in_tx = False
 
@@ -465,7 +465,7 @@ def process_hook_payload(
         if burn_nudge:
             nudges.append(burn_nudge)
         if nudges:
-            line = f"{line}\n[nudge] " + " | ".join(nudges)
+            line = f"{line}\n[n] " + " | ".join(nudges)
 
         return {"injectSteps": [{"systemMessage": {"systemMessage": line}}]}
     except Exception as exc:

@@ -73,6 +73,20 @@ def _sanitize(val: Any) -> str:
     return s.replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _short_path(raw_path: str) -> str:
+    p = str(raw_path)
+    try:
+        home = str(Path.home())
+    except (OSError, RuntimeError):
+        return p
+    if home and home != os.sep:
+        if p == home:
+            return "~"
+        if p.startswith(home + os.sep):
+            return "~" + p[len(home):]
+    return p
+
+
 def _resolve_db_path(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
@@ -420,15 +434,11 @@ def handle_hook(payload: dict, db_path: Path | None = None, now: float | None = 
             sections: list[str] = []
             if rows:
                 bullets = [
-                    f"- {_sanitize(r['path'])} (by {_sanitize(r['conv_id'][:8])}, "
-                    f"{max(1, int((now_ts - float(r['ts'])) // 60))}m ago via {_sanitize(r['tool'])})"
+                    f"- {_sanitize(_short_path(r['path']))} ({_sanitize(r['conv_id'][:8])} "
+                    f"{max(1, int((now_ts - float(r['ts'])) // 60))}m {_sanitize(r['tool'])})"
                     for r in rows
                 ]
-                sections.append(
-                    "[coord_guard] Cross-session file edits since your last turn:\n"
-                    + "\n".join(bullets)
-                    + "\nRe-read any listed file before editing."
-                )
+                sections.append("[coord] peer edits (re-read first):\n" + "\n".join(bullets))
             if finding_rows:
                 fbullets = [
                     f"- [{_sanitize(r['topic'])[:MAX_TOPIC_CHARS]}] "

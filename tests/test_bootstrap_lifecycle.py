@@ -344,7 +344,7 @@ class TestBootstrapLifecycle(unittest.TestCase):
             )
             self.assertEqual(json.loads(cg_conflict.stdout)["decision"], "deny")
 
-            # token_guard: blocks lockfiles and auto-windows >100-line files
+            # token_guard: blocks lockfiles and auto-windows >80-line files
             lock_path = tmp / "package-lock.json"
             lock_path.write_text("{}\n", encoding="utf-8")
             tg_lock = subprocess.run(
@@ -370,7 +370,7 @@ class TestBootstrapLifecycle(unittest.TestCase):
             tg_out = json.loads(tg_win.stdout)
             self.assertEqual(tg_out["decision"], "allow")
             self.assertEqual(tg_out["overwrite"]["StartLine"], 1)
-            self.assertEqual(tg_out["overwrite"]["EndLine"], 100)
+            self.assertEqual(tg_out["overwrite"]["EndLine"], 80)
 
             # cmd_token_guard: rewrites uncapped noisy commands to stream-cap
             ctg = subprocess.run(
@@ -381,7 +381,7 @@ class TestBootstrapLifecycle(unittest.TestCase):
                 text=True,
                 check=True,
             )
-            self.assertIn("stream-cap -n 80", json.loads(ctg.stdout)["overwrite"]["CommandLine"])
+            self.assertIn("stream-cap -n 60", json.loads(ctg.stdout)["overwrite"]["CommandLine"])
 
             # cmd_token_guard upgraded routing: cd && + VAR=VAL + cargo/unittest -> --mode test; unsafe -> noop
             ctg_test = subprocess.run(
@@ -913,7 +913,7 @@ class TestBootstrapLifecycle(unittest.TestCase):
             )
             self.assertEqual(ta_proc.returncode, 0, ta_proc.stderr)
             ta_out = json.loads(ta_proc.stdout)
-            self.assertIn("session start (turn 1)", ta_out["injectSteps"][0]["systemMessage"]["systemMessage"])
+            self.assertIn("| t1", ta_out["injectSteps"][0]["systemMessage"]["systemMessage"])
             burn_cache = home / ".local" / "state" / "agy-router" / "burn_cache.json"
             self.assertTrue(burn_cache.is_file())
             self.assertEqual(burn_cache.stat().st_mode & 0o777, 0o600)
