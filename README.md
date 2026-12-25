@@ -221,6 +221,7 @@ Auto-generated from disk and enforced in CI via `PYTHONDONTWRITEBYTECODE=1 pytho
 - [modules/skills/](modules/skills/) & [docs/ref/](docs/ref/) — Portable workflow skills (incl. `/hq` Mission Control with ETA timers, proactive archiving, Optional Further Savings, unanswered-question tracking, and `/security-and-hardening`) plus `proof-ladder` and `frontend-ux` engineering standards.
 - [modules/atlas-starter/](modules/atlas-starter/) — Progressive `L0 -> L3` Atlas vault starter and pure-stdlib `atlas-lint` verifier.
 - [modules/integrations/](modules/integrations/) — Parameterized `systemd --user` timers, local-first `decision_engine`, `harness_scout`, `audit_baseline`, `memory_dream`, `atlas_drive_sync`, and `ntfy_notify`.
+- [plugins/opencode/](plugins/opencode/) — Zero-dependency OpenCode v2 native plugin (fail-closed lifecycle hooks, smart-strict `tdd_gate`, portable `monitor_integrity_guard` / `handoff_lint`, read-only skill loader, `prove-it`, `init-atlas`, and `SPEC.md`).
 - [scripts/sync_docs.py](scripts/sync_docs.py) — Stdlib-only repo-truth documentation generator and CI drift check.
 - [tests/](tests/) — Zero-PII/secret scanner, workflow/doc-sync gates, `harness_scout` unit tests, and isolated `$HOME` end-to-end bootstrap lifecycle suite.
 

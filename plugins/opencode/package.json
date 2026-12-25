@@ -1,0 +1,22 @@
+{
+  "name": "agy-kit-opencode",
+  "version": "1.0.0",
+  "description": "Zero-dependency OpenCode v2 native plugin for the agy-kit deterministic agent harness.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./bridge": "./bridge.mjs",
+    "./config": "./config.mjs"
+  },
+  "bin": {
+    "agy-kit-opencode": "./cli.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test_*.mjs"
+  }
+}
