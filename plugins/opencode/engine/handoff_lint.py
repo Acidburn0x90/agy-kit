@@ -53,6 +53,7 @@ _EXIT_CODE_RE = re.compile(
 )
 _NONE_WITH_REASON_RE = re.compile(r"^none\s*[\(:—\-]\s*(.+)", re.IGNORECASE)
 _PATH_KEYS = ("Path", "AbsolutePath", "TargetFile", "target_file", "file_path", "path")
+_HANDOFF_MD_RE = re.compile(r"-handoff[^/\\]*\.md$", re.IGNORECASE)
 
 
 def _normalize_heading(raw: str) -> str:
@@ -63,8 +64,7 @@ def _normalize_heading(raw: str) -> str:
 
 
 def _is_handoff_path(raw: str) -> bool:
-    name = Path(raw).name.lower()
-    return name.endswith(".md") and "handoff" in name
+    return bool(_HANDOFF_MD_RE.search(Path(raw.strip()).name))
 
 
 def _is_placeholder(item: str, field: str) -> bool:
@@ -151,20 +151,23 @@ def handle_hook_payload(payload: dict[str, Any]) -> dict[str, Any]:
         return {"decision": "allow"}
 
     if event == "PreToolUse":
-        content = args.get("Content")
-        if isinstance(content, str):
-            res = validate_text(content, source=target)
-            if not res["ok"]:
-                return {"decision": "deny", "reason": f"handoff_lint: {'; '.join(res['errors'])}"}
         return {"decision": "allow"}
 
     if event == "PostToolUse":
         full_path = Path(target) if os.path.isabs(target) else (Path(cwd) / target)
         if not full_path.is_file():
             return {"decision": "allow"}
-        res = validate_file(full_path)
+        try:
+            res = validate_file(full_path)
+        except (OSError, UnicodeDecodeError) as exc:
+            msg = f"[handoff_lint WARN] {full_path.name}: {exc}"
+            return {"decision": "allow", "injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
         if not res["ok"]:
-            return {"decision": "deny", "reason": f"handoff_lint: {'; '.join(res['errors'])}"}
+            errs = res["errors"]
+            shown = "; ".join(errs[:4])
+            extra = f" (+{len(errs) - 4} more)" if len(errs) > 4 else ""
+            msg = f"[handoff_lint WARN] {full_path.name}: {shown}{extra}"
+            return {"decision": "allow", "injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
         return {"decision": "allow"}
 
     return {"decision": "allow"}

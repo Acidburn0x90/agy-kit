@@ -8,11 +8,14 @@ import { fileURLToPath } from "node:url";
 
 import {
   extractPatchPaths,
+  handleSessionCompaction,
   handleSessionIdle,
   handleSessionStep,
   handleToolAfter,
   handleToolBefore,
+  isHandoffMarkdownPath,
   normalizeToolCall,
+  trimStaleReasoning,
 } from "./bridge.mjs";
 import { loadSkill, loadSkills, resolvePluginPaths } from "./config.mjs";
 import plugin from "./index.mjs";
@@ -292,6 +295,30 @@ describe("strict default-ON guard enforcement", () => {
         { cwd: workDir, env: makeEnv({ AGY_ALLOW_GUARD_EDIT: "1" }) },
       ),
     );
+    assert.throws(
+      () =>
+        handleToolBefore(
+          {
+            tool: "patch",
+            sessionID: "mig-patch",
+            input: { patchText: `*** Begin Patch\n*** Update File: ${path.join(paths.pluginRoot, "bridge.mjs")}\n*** End Patch` },
+          },
+          { cwd: workDir, env: makeEnv() },
+        ),
+      /monitor_integrity_guard|immutable/i,
+    );
+    assert.throws(
+      () =>
+        handleToolBefore(
+          {
+            tool: "shell",
+            sessionID: "mig-shell",
+            input: { command: `echo nope > ${realTarget}` },
+          },
+          { cwd: workDir, env: makeEnv() },
+        ),
+      /monitor_integrity_guard|immutable/i,
+    );
     assert.doesNotThrow(() =>
       handleToolBefore(
         { tool: "write", sessionID: "mig-5", input: { path: path.join(workDir, "README.md"), content: "# ok" } },
@@ -330,29 +357,51 @@ describe("strict default-ON guard enforcement", () => {
     assert.ok(fs.existsSync(path.join(fakeHome, ".local", "state", "agy-coord", "coord.db")));
   });
 
-  it("handoff_lint denies invalid handoffs on before/after and allows valid handoffs with explicit None", () => {
+  it("handoff_lint warns strictly on *-handoff*.md writes and never blocks drafts", () => {
+    assert.equal(isHandoffMarkdownPath("/tmp/worker-handoff-2026-12-25.md"), true);
+    assert.equal(isHandoffMarkdownPath("/tmp/WORKER-HANDOFF.md"), true);
+    assert.equal(isHandoffMarkdownPath("/tmp/handoff.md"), false);
+    assert.equal(isHandoffMarkdownPath("/tmp/my_handoff.md"), false);
+    assert.equal(isHandoffMarkdownPath("/tmp/worker-handoff.txt"), false);
+    assert.equal(isHandoffMarkdownPath("/tmp/notes.md"), false);
+
     const hDir = path.join(workDir, "handoff-case");
     fs.mkdirSync(hDir, { recursive: true });
     const badPath = path.join(hDir, "demo-handoff-2026-12-24.md");
 
-    assert.throws(
-      () =>
-        handleToolBefore(
-          { tool: "write", sessionID: "hl-1", input: { path: badPath, content: "# Recap\nDone.\n" } },
-          { cwd: hDir, env: makeEnv() },
-        ),
-      /handoff_lint|missing|constraints_inherited/i,
+    assert.doesNotThrow(() =>
+      handleToolBefore(
+        { tool: "write", sessionID: "hl-1", input: { path: badPath, content: "# Recap\nDone.\n" } },
+        { cwd: hDir, env: makeEnv() },
+      ),
     );
 
     fs.writeFileSync(badPath, "# Recap\nStill broken.\n");
-    assert.throws(
-      () =>
-        handleToolAfter(
-          { tool: "edit", sessionID: "hl-2", input: { path: badPath } },
-          { cwd: hDir, env: makeEnv() },
-        ),
-      /handoff_lint|missing|constraints_inherited/i,
+    const messages = [];
+    const resMsg = handleToolAfter(
+      { tool: "edit", sessionID: "hl-2", input: { path: badPath }, messages },
+      { cwd: hDir, env: makeEnv() },
     );
+    assert.equal(resMsg.decision, "allow");
+    assert.equal(resMsg.warnings.length, 1);
+    assert.match(resMsg.warnings[0], /handoff_lint WARN/);
+    assert.equal(messages.length, 1);
+
+    const output = { output: "ok" };
+    const resOut = handleToolAfter(
+      { tool: "edit", sessionID: "hl-2b", input: { path: badPath }, output },
+      { cwd: hDir, env: makeEnv() },
+    );
+    assert.equal(resOut.warnings.length, 1);
+    assert.match(output.output, /handoff_lint WARN/);
+
+    const ignoredPath = path.join(hDir, "handoff.md");
+    fs.writeFileSync(ignoredPath, "# Ignored filename\n");
+    const resSkip = handleToolAfter(
+      { tool: "write", sessionID: "hl-skip", input: { path: ignoredPath, content: "# Ignored\n" } },
+      { cwd: hDir, env: makeEnv() },
+    );
+    assert.deepEqual(resSkip.warnings, []);
 
     const goodPath = path.join(hDir, "valid-handoff-2026-12-24.md");
     const valid = makeValidHandoff();
@@ -363,12 +412,61 @@ describe("strict default-ON guard enforcement", () => {
       ),
     );
     fs.writeFileSync(goodPath, valid);
-    assert.doesNotThrow(() =>
-      handleToolAfter(
-        { tool: "write", sessionID: "hl-3", input: { path: goodPath, content: valid } },
-        { cwd: hDir, env: makeEnv() },
-      ),
+    const resGood = handleToolAfter(
+      { tool: "write", sessionID: "hl-3", input: { path: goodPath, content: valid } },
+      { cwd: hDir, env: makeEnv() },
     );
+    assert.deepEqual(resGood.warnings, []);
+  });
+
+  it("trims stale reasoning traces during OpenCode compaction while preserving latest turn", () => {
+    const messages = [
+      { role: "user", parts: [{ type: "text", text: "Fix bug" }] },
+      {
+        role: "assistant",
+        reasoning_content: "old deep thought",
+        parts: [
+          { type: "reasoning", text: "step 1 reasoning" },
+          { type: "text", text: "Checking file" },
+          { type: "tool", name: "read", state: { output: "ok" } },
+        ],
+      },
+      {
+        info: { role: "assistant", reasoning: "older info reasoning" },
+        content: [
+          { type: "thinking", thinking: "inner thinking" },
+          { type: "text", text: "Applying fix" },
+        ],
+      },
+      {
+        role: "assistant",
+        reasoning_content: "latest active thought",
+        parts: [
+          { type: "reasoning", text: "keep latest reasoning" },
+          { type: "text", text: "Done" },
+        ],
+      },
+    ];
+    const stats = handleSessionCompaction({ messages }, { env: makeEnv() });
+    assert.equal(stats.trimmedMessages, 2);
+    assert.equal(stats.trimmedParts, 4);
+    assert.ok(stats.trimmedChars > 0);
+    assert.equal(messages[0].parts[0].text, "Fix bug");
+    assert.equal("reasoning_content" in messages[1], false);
+    assert.deepEqual(messages[1].parts.map((p) => p.type), ["text", "tool"]);
+    assert.equal("reasoning" in messages[2].info, false);
+    assert.deepEqual(messages[2].content.map((p) => p.type), ["text"]);
+    assert.equal(messages[3].reasoning_content, "latest active thought");
+    assert.deepEqual(messages[3].parts.map((p) => p.type), ["reasoning", "text"]);
+
+    const envZero = handleSessionCompaction(
+      { messages: [{ role: "assistant", reasoning_content: "drop me" }] },
+      { env: makeEnv({ AGY_OC_KEEP_REASONING_TURNS: "0" }) },
+    );
+    assert.equal(envZero.trimmedMessages, 1);
+
+    const emptyStats = trimStaleReasoning(null);
+    assert.deepEqual(emptyStats, { trimmedMessages: 0, trimmedParts: 0, trimmedChars: 0 });
   });
 });
 
@@ -561,7 +659,17 @@ describe("fail-closed across all 4 lifecycle hooks", () => {
       assert.ok(toolHooks.has("execute.before"));
       assert.ok(toolHooks.has("execute.after"));
       assert.ok(sessionHooks.has("experimental.step"));
+      assert.ok(sessionHooks.has("compaction"));
       assert.ok(sessionHooks.has("experimental.idle"));
+
+      const compactMsgs = [
+        { role: "assistant", reasoning_content: "stale" },
+        { role: "assistant", reasoning_content: "latest" },
+      ];
+      const compactRes = await sessionHooks.get("compaction")({ messages: compactMsgs });
+      assert.equal(compactRes.trimmedMessages, 1);
+      assert.equal("reasoning_content" in compactMsgs[0], false);
+      assert.equal(compactMsgs[1].reasoning_content, "latest");
 
       process.env.PATH = emptyBin;
       await assert.rejects(() => toolHooks.get("execute.before")({ tool: "read", sessionID: "s", input: { path: "a.txt" } }), /failed closed/i);
@@ -602,6 +710,12 @@ describe("skills loader, CLI helpers, and Zero-PII check", () => {
       execFileSync("node", [CLI_PATH, "handoff-check", handoffFile, "--json"], { env: makeEnv(), encoding: "utf8" }),
     );
     assert.equal(hoOut.ok, true);
+
+    const badHandoffFile = path.join(workDir, "bad-cli-handoff-2026-12-25.md");
+    fs.writeFileSync(badHandoffFile, "# incomplete\n");
+    assert.throws(() =>
+      execFileSync("node", [CLI_PATH, "handoff-check", badHandoffFile, "--json"], { env: makeEnv(), encoding: "utf8" }),
+    );
 
     const atlasDest = path.join(fakeHome, "my-atlas");
     const atlasOut = JSON.parse(

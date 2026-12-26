@@ -62,9 +62,10 @@ All host adapters (OpenCode v2 now; Antigravity and Claude Code later) communica
 ### OpenCode v2 Lifecycle Hooks (Fail-Closed Everywhere)
 | OpenCode v2 Hook | Canonical Event | Default Guards & Modules |
 | :--- | :--- | :--- |
-| `ctx.tool.hook("execute.before")` | `PreToolUse` | Read: `token_guard` · Write/Edit/Patch: `vault_guard`, `monitor_integrity_guard`, `handoff_lint` (full-content writes), `tdd_gate`, `coord_guard` · Shell: `vault_guard`, `monitor_integrity_guard`, `polkit_guard` (Linux), `tdd_gate`, `cmd_token_guard`, `coord_guard` |
-| `ctx.tool.hook("execute.after")` | `PostToolUse` | Write/Edit/Patch: `handoff_lint` (on-disk validation for `*handoff*.md`), `tdd_gate`, `coord_guard` · Read: `coord_guard` · Shell: `tdd_gate`, `coord_guard` |
+| `ctx.tool.hook("execute.before")` | `PreToolUse` | Read: `token_guard` · Write/Edit/Patch: `vault_guard`, `monitor_integrity_guard`, `tdd_gate`, `coord_guard` · Shell: `vault_guard`, `monitor_integrity_guard`, `polkit_guard` (Linux), `tdd_gate`, `cmd_token_guard`, `coord_guard` |
+| `ctx.tool.hook("execute.after")` | `PostToolUse` | Write/Edit/Patch: `handoff_lint` (warn-only on-disk validation for `*-handoff*.md`), `tdd_gate`, `coord_guard` · Read: `coord_guard` · Shell: `tdd_gate`, `coord_guard` |
 | `ctx.session.hook("experimental.step")` | `PreInvocation` | `time_awareness`, `coord_guard` (delta injection) |
+| `ctx.session.hook("compaction")` | (in-memory) | `trimStaleReasoning` / `handleSessionCompaction` (strips stale `reasoning`/`thinking` traces; keeps `AGY_OC_KEEP_REASONING_TURNS`, default `1`) |
 | `ctx.session.hook("experimental.idle")` | `Stop` | `tdd_gate` (blocks idle if `needs_retest` / `red_verified`), `memory_stop_sync` |
 
 **Fail-Closed Invariant:** Neither `index.mjs` nor `bridge.mjs` ever swallows errors from Python execution, missing/unreadable scripts, Python `< 3.11`, timeouts, or malformed JSON on **any** of the four hooks (`execute.before`, `execute.after`, `experimental.step`, `experimental.idle`). Every failure throws an `Error` with a clear `agy-kit[opencode]: ... failed closed` diagnostic.
@@ -123,14 +124,14 @@ Protects (resolved via `realpath`):
 Bypassed only when `AGY_ALLOW_GUARD_EDIT=1`.
 
 ### Portable `handoff_lint` (`engine/handoff_lint.py`)
-- Enforces all 6 required structured fields on `*handoff*.md` files (explicit `"None"` allowed only on `unrequested_changes_or_skips`, matching contract):
+- Enforces all 6 required structured fields strictly on `*-handoff*.md` files (explicit `"None"` allowed only on `unrequested_changes_or_skips`, matching contract):
   - `constraints_inherited`
   - `known_obstacles`
   - `commands_exit_codes` (must contain an exit code marker)
   - `files_touched`
   - `unverified_assumptions`
   - `unrequested_changes_or_skips`
-- Runs on `PreToolUse` when `write_file` provides full `Content`, on `PostToolUse` reading the resulting file on disk for write/edit/patch mutations, and standalone via `cli.mjs handoff-check <file> [--json]`.
+- Runs **warn-only** on `PostToolUse` (`execute.after`) reading the resulting file on disk for write/edit/patch mutations (`injectSteps` -> `res.warnings`, `event.messages`, `event.output.output`, or `stderr`; never denies drafts/partial writes), while standalone `cli.mjs handoff-check <file> [--json]` remains a strict Exit `1` validator.
 
 ### `cmd_token_guard` Portable `stream-cap` Resolution
 If `AGY_STREAM_CAP_BIN` is unset and `stream-cap` is not found on `PATH`, `hook_runner.py` sets `AGY_STREAM_CAP_BIN` to `python3 -B <quoted-repo>/modules/hooks/stream_cap.py` before calling `cmd_token_guard.handle_payload`.

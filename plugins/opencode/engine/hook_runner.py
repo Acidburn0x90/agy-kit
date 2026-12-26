@@ -318,7 +318,7 @@ def dispatch_payload(
         elif tool_name in ("write_file", "edit_file", "write_to_file", "replace_file_content"):
             plan = [
                 g
-                for g in ("vault_guard", "monitor_integrity_guard", "handoff_lint", "tdd_gate", "coord_guard")
+                for g in ("vault_guard", "monitor_integrity_guard", "tdd_gate", "coord_guard")
                 if guards[g] or (g == "tdd_gate" and (engine_dir / "smart_tdd.py").is_file())
             ]
         elif tool_name == "run_command":
@@ -365,11 +365,17 @@ def dispatch_payload(
         if guards["coord_guard"]:
             plan.append("coord_guard")
 
+        steps: list[dict[str, Any]] = []
         for g in plan:
             res = _run_one_guard(g, payload, cfg=cfg, hooks_dir=hooks_dir, engine_dir=engine_dir, plugin_root=plugin_root)
             if isinstance(res, dict) and res.get("decision") == "deny":
                 return {"decision": "deny", "reason": res.get("reason") or f"PostToolUse blocked by {g}"}
-        return {"decision": "allow"}
+            if isinstance(res, dict):
+                steps.extend(_extract_inject_steps(res))
+        out = {"decision": "allow"}
+        if steps:
+            out["injectSteps"] = steps
+        return out
 
     if event == "PreInvocation":
         steps: list[dict[str, Any]] = []

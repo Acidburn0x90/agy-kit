@@ -5,6 +5,8 @@ import path from "node:path";
 import { resolvePluginPaths } from "./config.mjs";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const HANDOFF_MD_RE = /-handoff[^/\\]*\.md$/i;
+const REASONING_PART_TYPES = new Set(["reasoning", "thinking"]);
 const READ_TOOLS = new Set(["read", "read_file", "view_file"]);
 const WRITE_TOOLS = new Set(["write", "write_file", "write_to_file", "edit", "edit_file", "replace_file_content"]);
 const SHELL_TOOLS = new Set(["shell", "bash", "run_command"]);
@@ -305,15 +307,106 @@ export function handleToolBefore(event, opts = {}) {
   return lastRes;
 }
 
+export function isHandoffMarkdownPath(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.trim()) return false;
+  return HANDOFF_MD_RE.test(path.basename(rawPath.trim()));
+}
+
+function getMessageRole(msg) {
+  if (!msg || typeof msg !== "object") return "";
+  if (typeof msg.role === "string") return msg.role.toLowerCase();
+  if (typeof msg.info?.role === "string") return msg.info.role.toLowerCase();
+  return "";
+}
+
+function reasoningItemChars(item) {
+  if (!item || typeof item !== "object") return 0;
+  let total = 0;
+  if (typeof item.text === "string") total += item.text.length;
+  if (typeof item.reasoning === "string") total += item.reasoning.length;
+  if (typeof item.thinking === "string") total += item.thinking.length;
+  return total;
+}
+
+export function trimStaleReasoning(messages, { keepRecent = 1 } = {}) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return { trimmedMessages: 0, trimmedParts: 0, trimmedChars: 0 };
+  }
+  const keepCount = Number.isInteger(keepRecent) && keepRecent >= 0 ? keepRecent : 1;
+  const assistantIndices = [];
+  for (let i = 0; i < messages.length; i += 1) {
+    if (getMessageRole(messages[i]) === "assistant") {
+      assistantIndices.push(i);
+    }
+  }
+  const staleCutoff = Math.max(0, assistantIndices.length - keepCount);
+  let trimmedMessages = 0;
+  let trimmedParts = 0;
+  let trimmedChars = 0;
+
+  for (let k = 0; k < staleCutoff; k += 1) {
+    const msg = messages[assistantIndices[k]];
+    if (!msg || typeof msg !== "object") continue;
+    let touched = false;
+
+    for (const field of ["parts", "content"]) {
+      if (!Array.isArray(msg[field])) continue;
+      const kept = [];
+      for (const item of msg[field]) {
+        if (item && typeof item === "object" && REASONING_PART_TYPES.has(String(item.type || "").toLowerCase())) {
+          trimmedParts += 1;
+          trimmedChars += reasoningItemChars(item);
+          touched = true;
+        } else {
+          kept.push(item);
+        }
+      }
+      if (kept.length !== msg[field].length) {
+        msg[field] = kept;
+      }
+    }
+
+    for (const holder of [msg, msg.info]) {
+      if (!holder || typeof holder !== "object") continue;
+      for (const key of ["reasoning_content", "reasoning"]) {
+        if (typeof holder[key] === "string" && holder[key].length > 0) {
+          trimmedChars += holder[key].length;
+          trimmedParts += 1;
+          delete holder[key];
+          touched = true;
+        }
+      }
+    }
+
+    if (touched) trimmedMessages += 1;
+  }
+
+  return { trimmedMessages, trimmedParts, trimmedChars };
+}
+
+export function handleSessionCompaction(event, { env = process.env, keepRecent } = {}) {
+  let effectiveKeep = keepRecent;
+  if (effectiveKeep === undefined) {
+    const raw = String(env?.AGY_OC_KEEP_REASONING_TURNS ?? "").trim();
+    if (/^\d+$/.test(raw)) {
+      effectiveKeep = Number(raw);
+    } else {
+      effectiveKeep = 1;
+    }
+  }
+  return trimStaleReasoning(event?.messages, { keepRecent: effectiveKeep });
+}
+
 export function handleToolAfter(event, opts = {}) {
   const cwd = opts.cwd || "";
   const tool = event?.tool;
   const input = event?.input && typeof event.input === "object" ? event.input : {};
   const calls = normalizeToolCall(tool, input, cwd);
-  if (calls.length === 0) return { decision: "allow" };
+  if (calls.length === 0) return { decision: "allow", warnings: [] };
 
   const convId = makeConvId(event?.sessionID);
   let lastRes = { decision: "allow" };
+  const warnings = [];
 
   for (const call of calls) {
     const payload = {
@@ -328,9 +421,23 @@ export function handleToolAfter(event, opts = {}) {
     if (res.decision === "deny") {
       throw new Error(res.reason || `agy-kit[opencode]: execute.after failed for tool '${tool}'`);
     }
+    const injected = extractInjectedTexts(res);
+    if (injected.length > 0) {
+      warnings.push(...injected);
+      if (Array.isArray(event?.messages)) {
+        for (const text of injected) {
+          event.messages.push({
+            text,
+            metadata: { source: "agy-kit-opencode", hook: "handoff_lint.py", warn: true },
+          });
+        }
+      } else if (event?.output && typeof event.output === "object" && typeof event.output.output === "string") {
+        event.output.output += `\n${injected.join("\n")}`;
+      }
+    }
     lastRes = res;
   }
-  return lastRes;
+  return { ...lastRes, warnings };
 }
 
 function extractInjectedTexts(res) {

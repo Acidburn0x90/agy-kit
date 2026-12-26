@@ -1,4 +1,5 @@
 import {
+  handleSessionCompaction,
   handleSessionIdle,
   handleSessionStep,
   handleToolAfter,
@@ -30,7 +31,16 @@ export default {
       });
 
       await ctx.tool.hook("execute.after", async (event) => {
-        return handleToolAfter(event, { cwd });
+        const res = handleToolAfter(event, { cwd });
+        const hasSurface =
+          Array.isArray(event?.messages) ||
+          (event?.output && typeof event.output === "object" && typeof event.output.output === "string");
+        if (!hasSurface && Array.isArray(res?.warnings)) {
+          for (const w of res.warnings) {
+            process.stderr.write(`${w}\n`);
+          }
+        }
+        return res;
       });
     }
 
@@ -38,6 +48,14 @@ export default {
       await ctx.session.hook("experimental.step", async (event) => {
         return handleSessionStep(event, { cwd });
       });
+
+      try {
+        await ctx.session.hook("compaction", async (event) => {
+          return handleSessionCompaction(event);
+        });
+      } catch {
+        // Optional hook if unsupported in current OpenCode build
+      }
 
       await ctx.session.hook("experimental.idle", async (event) => {
         return handleSessionIdle(event, { cwd });
