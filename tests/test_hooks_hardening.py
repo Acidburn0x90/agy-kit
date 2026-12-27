@@ -919,5 +919,76 @@ class TestWave2HooksAndCoreBypasses(unittest.TestCase):
                 self.assertEqual(r_post_spoof.get("decision"), "deny")
 
 
+class TestSyncedHookImprovements(unittest.TestCase):
+    def test_cmd_token_guard_token_caps_python_value_flags_toolchain_and_and_chain(self) -> None:
+        ctg = _load_hook("cmd_token_guard_sync", "cmd_token_guard.py")
+        # Literals or args after `--` must not suppress capping
+        r_lit = ctg.handle_payload({"toolCall": {"args": {"CommandLine": "git log -- -n 5"}}})
+        self.assertIn("stream-cap -n 60", r_lit.get("overwrite", {}).get("CommandLine", ""))
+        r_flag_val = ctg.handle_payload({"toolCall": {"args": {"CommandLine": 'rg -e "-m 5" pattern'}}})
+        self.assertIn("stream-cap -n 60", r_flag_val.get("overwrite", {}).get("CommandLine", ""))
+        # Genuine cap flag still skips capping
+        self.assertEqual(ctg.handle_payload({"toolCall": {"args": {"CommandLine": "git log -n 5"}}}), {"decision": "allow"})
+        self.assertEqual(ctg.handle_payload({"toolCall": {"args": {"CommandLine": "rg -m 5 foo"}}}), {"decision": "allow"})
+        # Python -W/-X value flags and -E/-s/-S/-P/-I skip flags
+        r_py = ctg.handle_payload({"toolCall": {"args": {"CommandLine": "python3 -B -W error::ResourceWarning -m unittest discover -s tests"}}})
+        self.assertIn("stream-cap -n 80 --mode test", r_py.get("overwrite", {}).get("CommandLine", ""))
+        # Rust cargo +toolchain
+        r_cargo = ctg.handle_payload({"toolCall": {"args": {"CommandLine": "cargo +nightly test --lib"}}})
+        self.assertIn("stream-cap -n 80 --mode test", r_cargo.get("overwrite", {}).get("CommandLine", ""))
+        # Safe allowlisted && chain
+        r_chain = ctg.handle_payload({"toolCall": {"args": {"CommandLine": "cargo check && cargo test --lib"}}})
+        self.assertIn("{ cargo check && cargo test --lib; } 2>&1 | stream-cap -n 80 --mode test", r_chain.get("overwrite", {}).get("CommandLine", ""))
+        # Multi-token AGY_STREAM_CAP_BIN stays unquoted as command prefix
+        with mock.patch.dict(os.environ, {"AGY_STREAM_CAP_BIN": "python3 -B /tmp/stream_cap.py"}, clear=False):
+            r_env = ctg.handle_payload({"toolCall": {"args": {"CommandLine": "git log"}}})
+        self.assertIn("| python3 -B /tmp/stream_cap.py -n 60", r_env.get("overwrite", {}).get("CommandLine", ""))
+        # NUL bytes still denied fail-closed
+        self.assertEqual(ctg.handle_payload({"toolCall": {"args": {"CommandLine": "git log\x00"}}})["decision"], "deny")
+
+    def test_time_awareness_two_tier_mega_session_transcript_full_and_nul_conv_id(self) -> None:
+        ta = _load_hook("time_awareness_sync", "time_awareness.py")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "time" / "sessions.db"
+            brain = root / "brain"
+            logs = brain / "sess-soft" / ".system_generated" / "logs"
+            logs.mkdir(parents=True)
+            (logs / "transcript.jsonl").write_text("small\n", encoding="utf-8")
+            (logs / "transcript_full.jsonl").write_text(("a" * 3000 + "\n") * 90, encoding="utf-8")
+            out_soft = ta.process_hook_payload(
+                {"hookEventName": "PreInvocation", "conversationId": "sess-soft", "invocationNum": 0},
+                db_path=db,
+                brain_dir=brain,
+                now=1700000000.0,
+            )
+            msg_soft = out_soft["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("mega-session ", msg_soft)
+            self.assertNotIn("mega-session!", msg_soft)
+            logs_hard = brain / "sess-hard" / ".system_generated" / "logs"
+            logs_hard.mkdir(parents=True)
+            (logs_hard / "transcript_full.jsonl").write_text(("b" * 2000 + "\n") * 240, encoding="utf-8")
+            out_hard = ta.process_hook_payload(
+                {"hookEventName": "PreInvocation", "conversationId": "sess-hard", "invocationNum": 0},
+                db_path=db,
+                brain_dir=brain,
+                now=1700000005.0,
+            )
+            msg_hard = out_hard["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("mega-session!", msg_hard)
+            self.assertIsNone(ta._check_mega_session("bad\x00id", brain))
+            out_nul = ta.process_hook_payload(
+                {"hookEventName": "PreInvocation", "conversationId": "sess-\x00nul", "invocationNum": 0},
+                db_path=db,
+                brain_dir=brain,
+                now=1700000010.0,
+            )
+            self.assertIn("injectSteps", out_nul)
+            for suffix in ("", "-wal", "-shm"):
+                cand = Path(f"{db}{suffix}")
+                if cand.exists():
+                    self.assertEqual(stat.S_IMODE(os.lstat(cand).st_mode) & 0o077, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,8 @@ DEFAULT_PLAN = "ai-ultra"
 PRUNE_TTL_S = 30 * 86400.0
 MEGA_SESSION_BYTES = 250 * 1024
 MEGA_SESSION_STEPS = 120
+MEGA_SESSION_HARD_BYTES = 450 * 1024
+MEGA_SESSION_HARD_STEPS = 200
 BURN_CACHE_TTL_S = 60.0
 BURN_CACHE_SCHEMA_VERSION = 1
 
@@ -124,16 +126,22 @@ def _last_checkpoint_tail_offset(fh, size_bytes: int) -> int:
 
 
 def _check_mega_session(conv_id: str, brain_dir: Path) -> str | None:
-    """Return compact mega-session nudge if post-checkpoint transcript > 250 KB or > 120 steps (fail-open)."""
-    if not conv_id or "/" in conv_id or "\\" in conv_id or conv_id in (".", ".."):
+    """Return compact mega-session nudge (soft >250KB/120st, hard >450KB/200st; fail-open)."""
+    if not conv_id or "\x00" in conv_id or "/" in conv_id or "\\" in conv_id or conv_id in (".", ".."):
         return None
-    tpath = brain_dir / conv_id / ".system_generated" / "logs" / "transcript.jsonl"
-    try:
-        st = tpath.stat()
-    except OSError:
-        return None
-    size_bytes = st.st_size
-    if size_bytes <= 0:
+    logs_dir = brain_dir / conv_id / ".system_generated" / "logs"
+    tpath = None
+    size_bytes = 0
+    for candidate in (logs_dir / "transcript_full.jsonl", logs_dir / "transcript.jsonl"):
+        try:
+            st = candidate.stat()
+        except OSError:
+            continue
+        if st.st_size > 0:
+            tpath = candidate
+            size_bytes = st.st_size
+            break
+    if tpath is None or size_bytes <= 0:
         return None
     step_count = 0
     try:
@@ -149,6 +157,9 @@ def _check_mega_session(conv_id: str, brain_dir: Path) -> str | None:
             step_count = 1
     except (OSError, ValueError):
         return None
+    if tail_bytes > MEGA_SESSION_HARD_BYTES or step_count > MEGA_SESSION_HARD_STEPS:
+        size_kb = max(1, round(tail_bytes / 1024))
+        return f"mega-session! {size_kb}KB/{step_count}st /compact"
     if tail_bytes > MEGA_SESSION_BYTES or step_count > MEGA_SESSION_STEPS:
         size_kb = max(1, round(tail_bytes / 1024))
         return f"mega-session {size_kb}KB/{step_count}st /compact"
@@ -353,6 +364,16 @@ def _fmt_local(ts: float) -> str:
     return datetime.fromtimestamp(ts).astimezone().strftime("%a %Y-%m-%d %H:%M %Z")
 
 
+def _harden_db_perms(db_path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(f"{db_path}{suffix}")
+        if p.exists() and not p.is_symlink():
+            try:
+                os.chmod(p, 0o600)
+            except OSError:
+                pass
+
+
 def _open_db(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -371,13 +392,7 @@ def _open_db(db_path: Path) -> sqlite3.Connection:
                 if attempt == 4:
                     raise
                 time.sleep(0.05 * (attempt + 1))
-    for suffix in ("", "-wal", "-shm"):
-        p = Path(f"{db_path}{suffix}")
-        if p.exists() and not p.is_symlink():
-            try:
-                os.chmod(p, 0o600)
-            except OSError:
-                pass
+    _harden_db_perms(db_path)
     return conn
 
 
@@ -403,7 +418,7 @@ def process_hook_payload(
             return {}
     except (TypeError, ValueError):
         return {}
-    conv_id = str(payload.get("conversationId") or "").strip()
+    conv_id = str(payload.get("conversationId") or "").replace("\x00", "").strip()
     if not conv_id:
         return {}
 
@@ -448,6 +463,7 @@ def process_hook_payload(
             line = f"[t] {local} | Δ{_fmt_age(ts - last_ts)} s{_fmt_age(ts - start_ts)} t{turn}"
         conn.execute("COMMIT;")
         in_tx = False
+        _harden_db_perms(resolved_db)
 
         nudges: list[str] = []
         mega = _check_mega_session(conv_id, resolved_brain)
